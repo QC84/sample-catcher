@@ -107,10 +107,13 @@ class Daemon:
         audio = self.buffer.snapshot()
         if len(audio) == 0:
             return {"ok": False, "error": "buffer is empty"}
-        # 2) Encode to a temp file in the RAM-backed runtime dir. The client
-        #    moves it to its final place once the user has picked a name.
+        # 2) Encode to a hidden temp file in the save folder. The client
+        #    renames it once the user has picked a name (instant when it stays
+        #    on the same disk), or deletes it on cancel.
+        #    Why not /run/user? It lives in RAM and is capped at ~10% of it,
+        #    so a long buffer would not fit.
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        tmp = ipc.runtime_dir() / f"scatch-{stamp}.{self.fmt}"
+        tmp = self.out_dir / f".scatch-{stamp}.partial.{self.fmt}"
         # 24-bit PCM: more headroom than CD's 16-bit, readable by every DAW.
         sf.write(tmp, audio, self.rate, format=self.fmt.upper(), subtype="PCM_24")
         log(f"snapshot: {len(audio) / self.rate:.1f}s -> {tmp}")

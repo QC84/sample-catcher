@@ -1,7 +1,7 @@
 # sample-catcher (`scatch`)
 
 Keeps the last few minutes of whatever your computer is playing in memory.
-When you hear something worth keeping, press a shortcut: the audio is frozen
+When you hear something worth keeping, run `scatch save`: the audio is frozen
 instantly and a "Save as" dialog lets you name it.
 
 Works on Debian 13 with PipeWire (the default), under both X11 and Wayland.
@@ -30,7 +30,7 @@ environment for `scatch` and puts the command in `~/.local/bin`.
 ```sh
 scatch start --buffer 2m --dir ~/Samples --format flac
 # ...listen to music...
-scatch save    # usually from a keyboard shortcut, see below
+scatch save    # keep what you just heard
 scatch stop
 ```
 
@@ -41,28 +41,17 @@ scatch stop
 | `--format` | `flac` | `flac` (lossless, about half the size) or `wav` |
 | `--rate` | `48000` | Sample rate in Hz |
 | `--source` | `@DEFAULT_MONITOR@` | What to record. The default is "what's playing on your default output" |
+| `-y`, `--yes` | off | Don't ask to confirm the memory use (for scripts) |
 | `--foreground` | off | Run in the terminal (Ctrl+C to stop), useful for debugging |
 
 Files are saved as 24-bit, stereo. If you cancel the dialog, the snapshot is
 discarded. Logs are in `$XDG_RUNTIME_DIR/scatch/daemon.log`.
 
-Memory use: about 23 MB per minute of buffer (48 kHz, stereo, 32-bit float).
+Memory use: about 22 MB per minute of buffer (48 kHz, stereo, 32-bit float),
+so 1 hour is about 1.3 GB. `scatch start` shows the exact amount and your
+available RAM, and asks before starting. Saving briefly needs twice that,
+because the buffer is copied so capture can continue.
 
-## Bind `scatch save` to a shortcut
-
-Wayland doesn't let apps grab global hotkeys themselves, so you ask your
-desktop to run the command. This works the same on X11.
-
-First find the full path of the command: `which scatch`
-(usually `/home/<you>/.local/bin/scatch`). Use that full path below, because
-shortcuts don't always see `~/.local/bin` on the PATH.
-
-**GNOME:** Settings → Keyboard → View and Customize Shortcuts → Custom
-Shortcuts → `+`. Name: `scatch save`, Command: `/home/<you>/.local/bin/scatch save`,
-then set a shortcut such as `Super+S`.
-
-**KDE Plasma:** System Settings → Keyboard → Shortcuts → Add New → Command or
-Script. Command: `/home/<you>/.local/bin/scatch save`, then assign a key.
 
 ## How it works
 

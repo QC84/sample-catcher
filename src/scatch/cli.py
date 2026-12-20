@@ -1,7 +1,7 @@
 """The `scatch` command: start / save / stop.
 
     scatch start --buffer 2m --dir ~/Samples --format flac
-    scatch save      # bind this to a keyboard shortcut
+    scatch save      # keep what you just heard
     scatch stop
 """
 
@@ -31,12 +31,64 @@ def parse_duration(text: str) -> float:
 
 # ---- start ---------------------------------------------------------------
 
+def buffer_bytes(seconds: float, rate: int, channels: int = 2) -> int:
+    """RAM used by the ring buffer: one 4-byte float per sample per channel."""
+    return int(seconds * rate) * channels * 4
+
+
+def available_ram() -> int | None:
+    """Memory the kernel says is available for new programs, in bytes.
+
+    /proc/meminfo is a text file the Linux kernel generates on the fly;
+    "MemAvailable" accounts for caches that can be freed if needed.
+    """
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024  # value is in kB
+    except OSError:
+        pass
+    return None
+
+
+def human(n: float) -> str:
+    """Format a byte count, e.g. 48234496 -> "46 MB"."""
+    if n >= 1024**3:
+        return f"{n / 1024**3:.1f} GB"
+    return f"{n / 1024**2:.0f} MB"
+
+
+def confirm_memory(args: argparse.Namespace) -> bool:
+    """Tell the user how much RAM the buffer takes and ask whether to go on."""
+    size = buffer_bytes(args.buffer, args.rate)
+    print(f"Buffer of {args.buffer:g}s uses {human(size)} of RAM "
+          f"(up to {human(2 * size)} for a moment while saving).")
+    avail = available_ram()
+    if avail is not None:
+        print(f"Available RAM right now: {human(avail)}.")
+        if 2 * size > avail:
+            print("Warning: that is more than your available RAM; "
+                  "saving could fail or make the system swap.")
+    if args.yes:
+        return True
+    if not sys.stdin.isatty():
+        # No one can answer (e.g. called from a script): refuse rather than hang.
+        print("Not a terminal: add --yes to start without confirmation.")
+        return False
+    answer = input("Continue? [Y/n] ").strip().lower()
+    return answer in ("", "y", "yes")
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     if ipc.daemon_running():
         print("scatch is already running (use `scatch stop` first).")
         return 1
     if not shutil.which("parec"):
         print("`parec` not found: sudo apt install pulseaudio-utils")
+        return 1
+
+    if not confirm_memory(args):
+        print("Not started.")
         return 1
 
     out_dir = args.dir.expanduser().resolve()
@@ -68,7 +120,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         if ipc.daemon_running():
             print(f"scatch: keeping the last {args.buffer:g}s of audio; "
                   f"saving to {out_dir} as {args.format}.")
-            print("Press your shortcut (or run `scatch save`) to keep what you just heard.")
+            print("Run `scatch save` to keep what you just heard.")
             return 0
     print(f"scatch failed to start, see {log_path}")
     return 1
@@ -146,6 +198,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--rate", type=int, default=48000, help="sample rate in Hz (default 48000)")
     s.add_argument("--source", default="@DEFAULT_MONITOR@",
                    help="PulseAudio/PipeWire source to record (default: monitor of the default output)")
+    s.add_argument("-y", "--yes", action="store_true",
+                   help="don't ask for confirmation of the memory use")
     s.add_argument("--foreground", action="store_true",
                    help="run in this terminal instead of the background")
     s.set_defaults(func=cmd_start)

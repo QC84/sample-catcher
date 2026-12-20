@@ -45,8 +45,8 @@ def ask_save_path(default_path: Path, extension: str) -> Path | None:
 def notify(message: str) -> None:
     """Show a desktop notification if notify-send exists (silent otherwise).
 
-    `scatch save` usually runs from a keyboard shortcut, with no terminal to
-    print errors to, so notifications are how we report back.
+    `scatch save` may be run without a visible terminal (from a launcher, a
+    script...), so notifications make sure the result is always seen.
     """
     if shutil.which("notify-send"):
         subprocess.run(["notify-send", "scatch", message], check=False)
