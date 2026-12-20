@@ -68,3 +68,32 @@ def test_wait_for_q():
     assert monitor.wait_for_q(read_end, 0.01) is True
     os.close(read_end)
     os.close(write_end)
+
+
+def test_fps_is_required(capsys):
+    from scatch import cli
+    assert cli.main(["monitor"]) == 2
+    out = capsys.readouterr().out
+    assert "Missing: --fps\n" in out and "Example:" in out
+
+
+def test_cpu_meter(monkeypatch):
+    clock = {"wall": 100.0, "cpu": 5.0}
+    monkeypatch.setattr(monitor.time, "monotonic", lambda: clock["wall"])
+    monkeypatch.setattr(monitor.time, "process_time", lambda: clock["cpu"])
+    meter = monitor.CpuMeter()
+    for i in range(1, 31):              # 30 frames in 1 s, using 0.021 s of CPU
+        clock["wall"] = 100.0 + i / 30  # computed, not summed: no float drift
+        clock["cpu"] = 5.0 + 0.021 * i / 30
+        meter.frame()
+    assert meter.text == "Monitor: 30 fps · 2.1% CPU"
+
+
+def test_perf_line_is_drawn():
+    assert "Monitor: 10 fps · 0.5% CPU" in draw_perf("Monitor: 10 fps · 0.5% CPU")
+
+
+def draw_perf(perf: str) -> str:
+    out = io.StringIO()
+    Console(file=out, width=100).print(monitor.render(STATUS, 96, perf))
+    return out.getvalue()

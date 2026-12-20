@@ -275,7 +275,22 @@ def cmd_save(args: argparse.Namespace) -> int:
 
 # ---- monitor -------------------------------------------------------------
 
+MONITOR_USAGE = """\
+scatch monitor needs one setting:
+
+  --fps N             refreshes per second, 1 to 30
+                      10 is smooth enough for a sanity check; 30 is fluid
+                      but costs more CPU (shown live at the bottom of the view)
+
+Example:
+  scatch monitor --fps 10"""
+
+
 def cmd_monitor(args: argparse.Namespace) -> int:
+    if args.fps is None:
+        print("Missing: --fps\n")
+        print(MONITOR_USAGE)
+        return 2
     # Imported here, not at the top, so other commands don't load rich.
     from .monitor import MAX_FPS, MIN_FPS, run
     if not MIN_FPS <= args.fps <= MAX_FPS:
@@ -327,8 +342,8 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("save", help="save the buffer (opens a file picker)").set_defaults(func=cmd_save)
     m = sub.add_parser("monitor", help="live view of the buffer and levels (q or Ctrl+C closes it)")
-    m.add_argument("--fps", type=int, default=10,
-                   help="refreshes per second, 1 to 30 (default 10)")
+    m.add_argument("--fps", type=int,
+                   help="REQUIRED. Refreshes per second, 1 to 30")
     m.set_defaults(func=cmd_monitor)
     sub.add_parser("stop", help="stop capturing").set_defaults(func=cmd_stop)
 

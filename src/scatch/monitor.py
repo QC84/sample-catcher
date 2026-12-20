@@ -1,6 +1,6 @@
 """`scatch monitor`: a live view of the running daemon, in the terminal.
 
-It asks the daemon for its `status` 10 times a second (`--fps` to change)
+It asks the daemon for its `status` `--fps` times a second
 over the same socket as `scatch save`, and redraws. It only reads, so
 closing it (q or Ctrl+C) leaves capture running.
 
@@ -26,7 +26,6 @@ from rich.text import Text
 
 from . import ipc
 
-DEFAULT_FPS = 10
 MIN_FPS, MAX_FPS = 1, 30   # above 30, terminals flicker and CPU use climbs
 FLOOR_DB = -60.0             # quieter than this is drawn as silence
 
@@ -88,7 +87,32 @@ def thresholds_line(th: dict) -> Text:
                 f"Clipping: ≥ 0 dBFS", style="grey50")
 
 
-def render(st: dict, width: int) -> Panel:
+class CpuMeter:
+    """Measures this process's own CPU use and real frame rate.
+
+    `time.process_time()` counts CPU seconds this process has used;
+    `time.monotonic()` counts real seconds. CPU seconds / real seconds over
+    the last second = share of one CPU core, e.g. 0.021 -> 2.1%.
+    It can't see the CPU your terminal app spends drawing the text.
+    """
+
+    def __init__(self) -> None:
+        self.text = "Monitor: measuring..."
+        self._frames = 0
+        self._wall = time.monotonic()
+        self._cpu = time.process_time()
+
+    def frame(self) -> None:
+        self._frames += 1
+        wall, cpu = time.monotonic(), time.process_time()
+        elapsed = wall - self._wall
+        if elapsed >= 1.0:  # refresh the figures once a second
+            self.text = (f"Monitor: {self._frames / elapsed:.0f} fps · "
+                         f"{100 * (cpu - self._cpu) / elapsed:.1f}% CPU")
+            self._frames, self._wall, self._cpu = 0, wall, cpu
+
+
+def render(st: dict, width: int, perf: str = "") -> Panel:
     # What scatch was started with; rewiring in qpwgraph isn't reflected.
     source = ("default output" if st["source"] == "@DEFAULT_MONITOR@"
               else st["source"]) + ', node "scatch"'
@@ -112,6 +136,7 @@ def render(st: dict, width: int) -> Panel:
              + (f"   last: {Path(st['last_file']).name}" if st["last_file"] else "")),
         Text(""),
         thresholds_line(st["thresholds"]),
+        Text(perf, style="grey50"),
     ]
     return Panel(Group(*lines), title="scatch monitor",
                  subtitle="q or Ctrl+C closes this view, capture keeps running")
@@ -157,7 +182,7 @@ def wait_for_q(fd: int | None, seconds: float) -> bool:
     return bool(ready) and os.read(fd, 32).lower().startswith(b"q")
 
 
-def run(fps: int = DEFAULT_FPS) -> int:
+def run(fps: int) -> int:
     console = Console()
     # `kill` (SIGTERM) normally ends Python without cleanup; turning it into
     # KeyboardInterrupt makes it exit through the same tidy path as Ctrl+C.
@@ -169,6 +194,7 @@ def run(fps: int = DEFAULT_FPS) -> int:
         with keyboard_cbreak() as fd, \
                 Live(console=console, screen=True, auto_refresh=False) as live:
             next_frame = time.monotonic()
+            meter = CpuMeter()
             while True:
                 # Panel border + padding take 4 columns.
                 width = max(30, console.width - 4)
@@ -178,7 +204,8 @@ def run(fps: int = DEFAULT_FPS) -> int:
                     live.stop()
                     console.print("scatch is not running.")
                     return 1
-                live.update(render(st, width), refresh=True)
+                live.update(render(st, width, meter.text), refresh=True)
+                meter.frame()
                 # Wait until the next frame is due, minus the time spent
                 # asking and drawing, so the rate stays at `fps`.
                 # After a stall (e.g. while a save is encoding), don't rush

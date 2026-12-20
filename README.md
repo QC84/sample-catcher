@@ -31,7 +31,7 @@ environment for `scatch` and puts the command in `~/.local/bin`.
 scatch start --buffer 2m --dir ~/Samples --format flac   # these three are required
 # ...listen to music...
 scatch save    # keep what you just heard
-scatch monitor # live view (optional), see below
+scatch monitor --fps 10   # live view (optional), see below
 scatch stop
 ```
 
@@ -60,8 +60,11 @@ refuses, even with `--yes`.
 
 ## Live view: `scatch monitor`
 
-Opens a view of the running scatch in your terminal, refreshed 10 times a
-second by default (`scatch monitor --fps 30` for smoother, 1 to 30).
+Opens a view of the running scatch in your terminal, refreshed `--fps`
+times a second (required, 1 to 30: 10 is plenty, 30 is fluid). The bottom
+line shows the monitor's own measured CPU use, e.g. `Monitor: 30 fps · 2.1% CPU`.
+It doesn't include what your terminal app spends drawing, which is often
+the larger part: compare in your system monitor if in doubt.
 
 It is a sanity check, so you don't miss a sample because nothing was
 actually coming in, or the level was far too low:
