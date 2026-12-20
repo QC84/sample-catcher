@@ -4,6 +4,7 @@ We build a Daemon but never call start_capture(), so `parec` never runs.
 Instead we push a synthetic sine wave straight into its ring buffer.
 """
 
+import os
 import socket
 import threading
 import time
@@ -220,3 +221,40 @@ def test_snapshot_of_a_vanished_client_is_deleted(monkeypatch):
         time.sleep(0.05)
     assert paths and not Path(paths[0]).exists()  # no orphan .partial file
     stop_server(d, server)
+
+
+# ---- temp files of saves ---------------------------------------------------
+
+def test_two_saves_in_the_same_second_get_different_files():
+    d = make_daemon("flac")
+    first, second = d.snapshot_to_temp(), d.snapshot_to_temp()
+    assert first["path"] != second["path"]   # even within the same second
+
+
+def test_failed_encoding_leaves_no_partial_file(monkeypatch):
+    d = make_daemon("flac")
+
+    def half_write(path, *args, **kwargs):
+        Path(path).write_bytes(b"half a file")
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(sf, "write", half_write)
+    with pytest.raises(OSError):
+        d.snapshot_to_temp()
+    assert list(d.out_dir.glob(daemon.PARTIAL_GLOB)) == []
+
+
+def test_old_partials_are_cleaned_at_start():
+    d = make_daemon("flac")
+    old = d.out_dir / ".scatch-20200101-000000-dead.partial.flac"
+    fresh = d.out_dir / ".scatch-20261220-210000-beef.partial.flac"
+    sample = d.out_dir / "kick.flac"
+    for f in (old, fresh, sample):
+        f.write_bytes(b"x")
+    two_hours_ago = time.time() - 7200
+    os.utime(old, (two_hours_ago, two_hours_ago))
+    os.utime(sample, (two_hours_ago, two_hours_ago))
+
+    d.clean_old_partials()
+    assert not old.exists()
+    assert fresh.exists()       # may belong to a dialog open right now
+    assert sample.exists()      # real samples are never touched

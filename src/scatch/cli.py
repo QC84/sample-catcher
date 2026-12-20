@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from . import ipc
-from .picker import ask_save_path, notify
+from .picker import PickerError, ask_save_path, free_path, notify
 
 
 def parse_duration(text: str) -> float:
@@ -194,7 +194,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         return 1
 
     out_dir = args.dir.expanduser().resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)  # only after confirmation
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)  # only after confirmation
+    except OSError as exc:
+        print(f"Can't create {out_dir}: {exc.strerror or exc}")
+        return 1
 
     # We start the daemon as a separate Python process running daemon.py.
     daemon_cmd = [
@@ -259,16 +263,19 @@ def cmd_save(args: argparse.Namespace) -> int:
 
     tmp = Path(reply["path"])
     fmt = reply["format"]
-    default = Path(reply["dir"]) / f"scatch-{reply['stamp']}.{fmt}"
+    default = free_path(Path(reply["dir"]) / f"scatch-{reply['stamp']}.{fmt}")
 
     # Step 2: let the user choose where to put it.
+    # Rule from here on: the sample is only thrown away if the user said so
+    # (Cancel, Ctrl+C). Any failure keeps it under its default name.
     try:
         target = ask_save_path(default, fmt)
-    except RuntimeError as exc:
+    except PickerError as exc:
+        return keep_as_default(tmp, default, str(exc))
+    except KeyboardInterrupt:  # Ctrl+C while the dialog is open = cancel
         tmp.unlink(missing_ok=True)
-        notify(str(exc))
-        print(exc)
-        return 1
+        print("\ncancelled.")
+        return 130  # 128 + 2 (SIGINT): the shell convention for Ctrl+C
 
     if target is None:  # cancelled: throw the snapshot away
         tmp.unlink(missing_ok=True)
@@ -276,15 +283,45 @@ def cmd_save(args: argparse.Namespace) -> int:
         return 0
 
     # Step 3: move the temp file into place (copies across filesystems).
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(tmp, target)
-    try:  # tell the daemon, for `scatch monitor`'s save count; not critical
-        ipc.request({"cmd": "saved", "path": str(target)}, timeout=2)
-    except (OSError, ConnectionError, ValueError):
-        pass
-    notify(f"saved {target.name}")
-    print(f"saved {target}")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(tmp, target)
+    except OSError as exc:  # e.g. a folder you can't write to, or a full disk
+        return keep_as_default(tmp, default, f"could not save to {target}: {exc.strerror or exc}")
+    report_saved(target)
     return 0
+
+
+def tell_daemon_saved(path: Path) -> None:
+    try:  # for `scatch monitor`'s save count; not critical
+        ipc.request({"cmd": "saved", "path": str(path)}, timeout=2)
+    except (OSError, ValueError):
+        pass
+
+
+def report_saved(path: Path) -> None:
+    tell_daemon_saved(path)
+    notify(f"saved {path.name}")
+    print(f"saved {path}")
+
+
+def keep_as_default(tmp: Path, default: Path, reason: str) -> int:
+    """Something went wrong after the snapshot: keep it rather than lose it.
+
+    The temp file sits in the same folder as `default`, so renaming it is
+    instant and needs no extra disk space.
+    """
+    kept = free_path(default)  # in case a file appeared there meanwhile
+    try:
+        tmp.rename(kept)
+    except OSError as exc:
+        message = f"{reason}. The audio is still in {tmp} ({exc.strerror or exc})"
+    else:
+        tell_daemon_saved(kept)
+        message = f"{reason}. Kept it as {kept}"
+    notify(message)
+    print(message)
+    return 1
 
 
 # ---- monitor -------------------------------------------------------------
