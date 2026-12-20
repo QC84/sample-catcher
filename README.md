@@ -78,3 +78,15 @@ The code in `src/scatch/` is commented for learning; start with `__init__.py`.
 ## Not in v1
 
 Tags, a built-in hotkey, autostart at login.
+
+## Run the tests
+
+```sh
+python3 -m venv .venv && . .venv/bin/activate
+pip install -e .[dev]
+ruff check .   # lint
+pytest -v      # unit tests, no sound card needed
+```
+
+GitHub Actions runs the same two commands on every pull request
+(`.github/workflows/ci.yml`).

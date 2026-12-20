@@ -14,9 +14,16 @@ dependencies = [
     "soundfile",  # wraps libsndfile, which writes FLAC and WAV
 ]
 
+[project.optional-dependencies]
+# `pip install .[dev]` adds the tools used by the tests and CI.
+dev = ["pytest", "ruff"]
+
 [project.scripts]
 # Installing the package creates a `scatch` command that calls cli.main().
 scatch = "scatch.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
