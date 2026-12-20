@@ -193,11 +193,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     # Wait up to 5 s for the daemon to open its socket.
     for _ in range(50):
         time.sleep(0.1)
-        if args.buffer < MIN_BUFFER_S:
-        print(f"--buffer must be at least {MIN_BUFFER_S:g}s.")
-        return 2
-
-    if ipc.daemon_running():
+        if ipc.daemon_running():
             print(f"scatch: keeping the last {args.buffer:g}s of audio; "
                   f"saving to {out_dir} as {args.format}.")
             print("Run `scatch save` to keep what you just heard.")
