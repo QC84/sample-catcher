@@ -20,6 +20,11 @@ def test_to_db():
     assert monitor.to_db(0) == monitor.FLOOR_DB
 
 
+def test_fill():
+    assert monitor.fill(45, 3600) == "45/3600s (1%)"
+    assert monitor.fill(3600, 3600) == "3600/3600s (100%)"
+
+
 def test_waveform_heights():
     # silence -> blank, -60 dB -> blank, ~-30 dB -> middle, 0 dB -> full
     assert monitor.waveform([0.0, 0.001, 0.0316, 1.0]).plain == "  ▄█"
@@ -29,6 +34,6 @@ def test_render_shows_everything():
     out = io.StringIO()
     Console(file=out, width=80).print(monitor.render(STATUS, 76))
     text = out.getvalue()
-    for expected in ("1m15s / 2m00s", "46 MB", "CLIP", "-6.0 dBFS",
+    for expected in ("75/120s (62%)", "46 MB", "CLIP", "-6.0 dBFS",
                      "default output", "Saves   2", "kick.flac"):
         assert expected in text

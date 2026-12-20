@@ -54,10 +54,9 @@ def meter(label: str, peak: float, width: int) -> Text:
     return text
 
 
-def clock(seconds: float) -> str:
-    """75 -> "1m15s", 30 -> "30s"."""
-    m, s = divmod(round(seconds), 60)
-    return f"{m}m{s:02d}s" if m else f"{s}s"
+def fill(filled: float, capacity: float) -> str:
+    """Buffer fill, e.g. "45/3600s (1%)"."""
+    return f"{filled:.0f}/{capacity:.0f}s ({100 * filled / capacity:.0f}%)"
 
 
 def render(st: dict, width: int) -> Panel:
@@ -72,7 +71,7 @@ def render(st: dict, width: int) -> Panel:
         Text.assemble(meter("L", st["peak"][0], width - 20), "  ", clip),
         meter("R", st["peak"][-1], width - 20),
         Text(""),
-        Text(f"Buffer  {clock(st['filled_s'])} / {clock(st['capacity_s'])}"
+        Text(f"Buffer  {fill(st['filled_s'], st['capacity_s'])}"
              f"   RAM {st['ram_bytes'] / 1024**2:.0f} MB"),
         Text(f"Source  {source}"),
         Text(f"Format  {st['format']}, {st['rate']} Hz, 24-bit   Folder {st['dir']}"),
