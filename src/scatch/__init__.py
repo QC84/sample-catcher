@@ -11,7 +11,10 @@ How the pieces fit together:
                   ◄──reply────   │  and replies with its path
                   then opens a file picker (picker.py) and moves the file
                                  │
-    scatch stop   ──socket──►    └  stops capturing and exits
+    scatch monitor ─socket──►    │  answers `status` (levels, buffer fill),
+                                 │  --fps times a second (monitor.py)
+                                 │
+    scatch stop   ──socket──►    └  finishes any save, stops capturing, exits
 
 The socket ("IPC", inter-process communication) lives in ipc.py.
 """

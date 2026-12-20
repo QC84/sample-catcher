@@ -7,22 +7,22 @@ Where does "loopback" audio come from?
     being played. `@DEFAULT_MONITOR@` is a special name meaning "the monitor
     of whatever output is currently the default".
 
-    We run `parec` (from pulseaudio-utils) to record that monitor and send
-    raw samples to our stdin pipe.
+    We run `parec` (from pulseaudio-utils) to record that monitor. It writes
+    raw samples to its standard output, which is a pipe we read from.
 
     PipeWire turns parec's stream into a node in its graph. We name that
     node "scatch" (`--property=node.name=scatch`) so it is easy to find in
-    qpwgraph, where you can add or remove links to record anything else. This is simpler and more reliable than
-    asking PortAudio to find a monitor device, and works the same under
+    qpwgraph, where you can add or remove links to record anything else.
+    This is simpler and more reliable than asking PortAudio to find a monitor device, and works the same under
     X11 and Wayland, since audio has nothing to do with the display server.
 
-Waveform data for `scatch monitor`:
-    Copying a whole 1-hour buffer 10 times a second would be wasteful, so
-    the capture thread also keeps an "envelope": the loudest sample of
-    every 25 ms block, per channel, in a second, tiny ring buffer
-    (1 hour = 144,000 blocks x 2 channels = 1.2 MB). The `status` command
-    answers from that: current levels, how long it has been silent and the
-    loudest peak of the last 10 s (gain check).
+Level data for `scatch monitor`:
+    Scanning the audio buffer 30 times a second would be wasteful, so the
+    capture thread also keeps an "envelope": the loudest sample of every
+    25 ms block, per channel, for the last 10 s, in a second, tiny ring
+    buffer (400 blocks x 2 channels). The `status` command answers from
+    that: current levels, how long it has been silent and the loudest peak
+    of the last 10 s (gain check).
 
 Threads in this process:
     - capture thread: reads parec's output, writes into the RingBuffer
@@ -53,7 +53,8 @@ from .ringbuffer import RingBuffer
 BYTES_PER_SAMPLE = 4  # we ask parec for 32-bit floats ("float32le")
 CHUNK_FRAMES = 1024   # frames read per loop: ~21 ms at 48 kHz
 NODE_NAME = "scatch"  # the name qpwgraph shows
-DEFAULT_SOURCE = "@DEFAULT_MONITOR@"  # monitor of the default output
+DEFAULT_SOURCE = ipc.DEFAULT_SOURCE
+SUBTYPE, SAMPLE_FORMAT_LABEL = "PCM_24", "24-bit"  # how saved files are encoded
 BLOCKS_PER_SECOND = 40  # envelope resolution: one peak per 25 ms,
                         # enough new data for `scatch monitor --fps 30`
 CLIP_HOLD_S = 2.0       # keep the CLIP flag lit this long after a clip
@@ -73,22 +74,30 @@ THRESHOLDS = {
 SILENCE_PEAK = 10 ** (THRESHOLDS["silence_dbfs"] / 20)   # dBFS -> linear: 0.001
 
 
+def is_monitor(source: str) -> bool:
+    """True for "what an output plays": the default, or any "<output>.monitor"."""
+    return source == DEFAULT_SOURCE or source.endswith(".monitor")
+
+
 def parec_cmd(source: str, rate: int, channels: int) -> list[str]:
     """Build the parec command line (a pure function, so it is testable)."""
     # Never record something other than what was asked. By default, when
     # the requested source doesn't exist, WirePlumber (PipeWire's session
     # manager) quietly links the stream to the default *input*: usually
     # your microphone. These properties forbid that.
-    safety = ["--property=node.dont-fallback=true"]  # target missing: fail instead
-    if source == DEFAULT_SOURCE:
-        # "I want an output's monitor": if WirePlumber ever has to choose a
-        # target itself (e.g. the output was unplugged), it picks the default
-        # output's monitor, never a microphone.
-        safety.append("--property=stream.capture.sink=true")
+    if is_monitor(source):
+        # "I want an output's monitor": whenever WirePlumber picks a target
+        # itself (output unplugged, unknown name...), it chooses among
+        # outputs only, never a microphone.
+        # Not node.dont-fallback here: WirePlumber re-checks targets on any
+        # graph change (even a volume key), fails to find a monitor by its
+        # ".monitor" name, and with that property kills the stream.
+        safety = ["--property=stream.capture.sink=true"]
     else:
-        # A source you named: if it disappears, stop rather than record
-        # whatever WirePlumber would reconnect us to.
-        safety.append("--property=node.dont-reconnect=true")
+        # A source you named (e.g. a microphone): missing at start, fail;
+        # disappearing later, stop. Never record a substitute.
+        safety = ["--property=node.dont-fallback=true",
+                  "--property=node.dont-reconnect=true"]
     return [
         "parec",
         f"--device={source}",
@@ -124,9 +133,8 @@ class Daemon:
         self.parec: subprocess.Popen | None = None
         # Envelope (see module docstring). `block` = frames per peak value.
         self.block = rate // BLOCKS_PER_SECOND
-        # At least the gain check window, even with a shorter buffer.
-        env_seconds = max(seconds, THRESHOLDS["window_s"])
-        self.envelope = RingBuffer(int(env_seconds * BLOCKS_PER_SECOND), channels)
+        # Only as long as the gain check window: nothing reads further back.
+        self.envelope = RingBuffer(THRESHOLDS["window_s"] * BLOCKS_PER_SECOND, channels)
         self._pending = np.zeros((0, channels), dtype=np.float32)
         self.last_clip = float("-inf")   # time.monotonic() of the last clip
         self.last_signal = time.monotonic()  # ...of the last non-silent block
@@ -249,6 +257,7 @@ class Daemon:
             "source": self.source,
             "format": self.fmt,
             "rate": self.rate,
+            "sample_format": SAMPLE_FORMAT_LABEL,
             "dir": str(self.out_dir),
             "peak": [round(float(x), 5) for x in peak],
             "clip": time.monotonic() - self.last_clip < CLIP_HOLD_S,
@@ -286,7 +295,7 @@ class Daemon:
         tmp = self.out_dir / f".scatch-{stamp}-{secrets.token_hex(4)}.partial.{self.fmt}"
         try:
             # 24-bit PCM: more headroom than CD's 16-bit, readable by every DAW.
-            sf.write(tmp, audio, self.rate, format=self.fmt.upper(), subtype="PCM_24")
+            sf.write(tmp, audio, self.rate, format=self.fmt.upper(), subtype=SUBTYPE)
         except BaseException:
             # Disk full, folder deleted...: don't leave half a file behind.
             tmp.unlink(missing_ok=True)
@@ -335,6 +344,12 @@ class Daemon:
                 try:
                     conn, _ = server.accept()
                 except TimeoutError:  # accept() timed out after 1 s
+                    if not path.exists():
+                        # Our socket was deleted, typically because you logged
+                        # out and systemd emptied /run/user/<uid>. Nobody can
+                        # reach us any more: exit instead of recording forever.
+                        log("socket file is gone (logged out?); shutting down")
+                        self.shutdown()
                     continue
                 # Answer in a separate thread, so the next client is accepted
                 # right away even if this one asked for a long save.

@@ -18,14 +18,42 @@ import fcntl
 import json
 import os
 import socket
+import stat
 from pathlib import Path
+
+DEFAULT_SOURCE = "@DEFAULT_MONITOR@"  # monitor of the default output
+
+
+class UnsafeDirError(RuntimeError):
+    """The runtime folder could be controlled by someone else."""
+
+
+def check_private_dir(path: Path) -> None:
+    """Refuse a folder that isn't a real folder, owned by you, closed to others.
+
+    Why: /tmp is shared by all users. Another user could create
+    /tmp/scatch-<your uid> before you, and mkdir(exist_ok=True) would
+    happily reuse it (its mode argument only applies to *new* folders).
+    They could then plant a fake socket, or a symlink named daemon.log
+    pointing at one of your files, which `scatch start` would overwrite.
+    """
+    st = os.lstat(path)  # lstat: look at a symlink itself, don't follow it
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise UnsafeDirError(
+            f"{path} is not a private folder of yours (it must be owned by you, "
+            f"with permissions 700). Refusing to use it; delete it or set XDG_RUNTIME_DIR.")
 
 
 def runtime_dir() -> Path:
     """Folder for the socket, the lock file and the log."""
-    base = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/scatch-{os.getuid()}"
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if not base:  # e.g. over ssh or in cron: no login session folder
+        base = f"/tmp/scatch-{os.getuid()}"
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        check_private_dir(Path(base))
     path = Path(base) / "scatch"
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.mkdir(mode=0o700, exist_ok=True)
+    check_private_dir(path)
     return path
 
 

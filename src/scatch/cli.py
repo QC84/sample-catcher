@@ -2,7 +2,7 @@
 
     scatch start --buffer 2m --dir ~/Samples --format flac
     scatch save      # keep what you just heard
-    scatch monitor   # live view; q or Ctrl+C closes it, capture continues
+    scatch monitor --fps 10   # live view; q or Ctrl+C closes it, capture continues
     scatch stop
 """
 
@@ -12,22 +12,26 @@ import shutil
 import subprocess
 import sys
 import time
+from fnmatch import fnmatch
 from pathlib import Path
 
 from . import ipc
 from .picker import PickerError, ask_save_path, free_path, notify
 
+NUMBER = r"\d+(?:\.\d+)?"
+# Each unit at most once, in the order h, m, s: "1h30m" yes, "30s1m" or "1m1m" no.
+DURATION = re.compile(rf"(?:({NUMBER})h)?(?:({NUMBER})m)?(?:({NUMBER})s)?")
+
 
 def parse_duration(text: str) -> float:
     """Turn "90", "90s", "2m", "1m30s" or "1h" into seconds."""
-    if re.fullmatch(r"\d+(\.\d+)?", text):
+    if re.fullmatch(NUMBER, text):
         return float(text)  # bare number = seconds
-    parts = re.findall(r"(\d+(?:\.\d+)?)([hms])", text)
-    # Rebuilding the string from the matches checks nothing was ignored.
-    if not parts or "".join(n + u for n, u in parts) != text:
+    match = DURATION.fullmatch(text)
+    if not text or not match:
         raise argparse.ArgumentTypeError(f"invalid duration: {text!r} (try 90s, 2m, 1m30s)")
-    unit = {"h": 3600, "m": 60, "s": 1}
-    return sum(float(n) * unit[u] for n, u in parts)
+    hours, minutes, seconds = (float(g) if g else 0.0 for g in match.groups())
+    return hours * 3600 + minutes * 60 + seconds
 
 
 # ---- start ---------------------------------------------------------------
@@ -122,7 +126,7 @@ scatch start needs three settings:
                       (about 22 MB of RAM per minute)
   --dir FOLDER        folder the save dialog opens in (if it doesn't exist,
                       scatch says so and creates it once you confirm)
-  --format flac|wav   flac: lossless, about half the size of wav, stores tags
+  --format flac|wav   flac: lossless, about half the size of wav
                       wav:  plain uncompressed audio, opens anywhere
 
 Optional:
@@ -134,7 +138,7 @@ Example:
 All options: scatch start --help"""
 
 
-DEFAULT_SOURCE = "@DEFAULT_MONITOR@"  # monitor of the default output
+DEFAULT_SOURCE = ipc.DEFAULT_SOURCE
 
 
 def default_output_name() -> str | None:
@@ -267,7 +271,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         # start_new_session=True detaches the daemon from this terminal, so it
         # keeps running after you close it.
         proc = subprocess.Popen(daemon_cmd, stdout=log, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, start_new_session=True)
+                                stdin=subprocess.DEVNULL, start_new_session=True,
+                                # "/" so the daemon doesn't keep the folder you
+                                # ran this from busy (e.g. a USB stick).
+                                cwd="/")
 
     # Wait up to 10 s for the daemon to open its socket. It first waits up
     # to 3 s for parec's first audio, to be sure capture really works.
@@ -313,6 +320,11 @@ def cmd_save(args: argparse.Namespace) -> int:
 
     tmp = Path(reply["path"])
     fmt = reply["format"]
+    # We will move or delete this file, so make sure it is a scatch temp
+    # file in the save folder, whatever the socket said.
+    if tmp.parent != Path(reply["dir"]) or not fnmatch(tmp.name, ".scatch-*.partial.*"):
+        print(f"save failed: unexpected temp file {tmp}")
+        return 1
     default = free_path(Path(reply["dir"]) / f"scatch-{reply['stamp']}.{fmt}")
 
     # Step 2: let the user choose where to put it.
@@ -462,7 +474,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("stop", help="stop capturing").set_defaults(func=cmd_stop)
 
     args = p.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except ipc.UnsafeDirError as exc:  # see ipc.check_private_dir
+        print(exc)
+        return 1
 
 
 if __name__ == "__main__":
