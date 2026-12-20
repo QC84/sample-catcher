@@ -52,6 +52,10 @@ so 1 hour is about 1.3 GB. `scatch start` shows the exact amount and your
 available RAM, and asks before starting. Saving briefly needs twice that,
 because the buffer is copied so capture can continue.
 
+Limits: the buffer must be at least 1 s, and at most half your available
+RAM (so the copy made while saving still fits). Above that, `scatch start`
+refuses, even with `--yes`.
+
 
 ## Choosing what to record (qpwgraph)
 

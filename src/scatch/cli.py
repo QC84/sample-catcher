@@ -58,17 +58,29 @@ def human(n: float) -> str:
     return f"{n / 1024**2:.0f} MB"
 
 
+MIN_BUFFER_S = 1.0     # shorter than this can't hold anything useful
+MAX_RAM_SHARE = 0.5    # the buffer may use at most half of available RAM,
+                       # because saving briefly needs a second copy of it
+
+
 def confirm_memory(args: argparse.Namespace) -> bool:
-    """Tell the user how much RAM the buffer takes and ask whether to go on."""
+    """Tell the user how much RAM the buffer takes and ask whether to go on.
+
+    Hard limit: refuse (even with --yes) a buffer bigger than half the
+    available RAM. Otherwise the copy made while saving would not fit, and
+    the system would swap or the kernel's out-of-memory killer would step in.
+    """
     size = buffer_bytes(args.buffer, args.rate)
     print(f"Buffer of {args.buffer:g}s uses {human(size)} of RAM "
           f"(up to {human(2 * size)} for a moment while saving).")
     avail = available_ram()
     if avail is not None:
         print(f"Available RAM right now: {human(avail)}.")
-        if 2 * size > avail:
-            print("Warning: that is more than your available RAM; "
-                  "saving could fail or make the system swap.")
+        limit = MAX_RAM_SHARE * avail
+        if size > limit:
+            print(f"Refused: the limit is half your available RAM, {human(limit)}, "
+                  f"about {limit / buffer_bytes(60, args.rate):.0f} minutes of buffer.")
+            return False
     if args.yes:
         return True
     if not sys.stdin.isatty():
@@ -139,6 +151,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(START_USAGE)
         return 2  # 2 = "wrong usage", the Unix convention argparse also follows
 
+    if args.buffer < MIN_BUFFER_S:
+        print(f"--buffer must be at least {MIN_BUFFER_S:g}s.")
+        return 2
+
     if ipc.daemon_running():
         print("scatch is already running (use `scatch stop` first).")
         return 1
@@ -177,7 +193,11 @@ def cmd_start(args: argparse.Namespace) -> int:
     # Wait up to 5 s for the daemon to open its socket.
     for _ in range(50):
         time.sleep(0.1)
-        if ipc.daemon_running():
+        if args.buffer < MIN_BUFFER_S:
+        print(f"--buffer must be at least {MIN_BUFFER_S:g}s.")
+        return 2
+
+    if ipc.daemon_running():
             print(f"scatch: keeping the last {args.buffer:g}s of audio; "
                   f"saving to {out_dir} as {args.format}.")
             print("Run `scatch save` to keep what you just heard.")
