@@ -113,11 +113,13 @@ Two caveats:
   (Patchbay > Save, then enable Patchbay > Activated): qpwgraph then
   reconnects scatch whenever it reappears.
 
-scatch never switches to another source by itself. Left alone, PipeWire
-would record your default *input* (usually the microphone) when the
-requested source doesn't exist; scatch tells it not to. If a source you
-named with `--source` disappears (a USB device unplugged), scatch stops
-rather than record something else.
+scatch never records your microphone unless you name it. Left alone,
+PipeWire would record your default *input* (usually the microphone) when
+the requested source can't be found; scatch tells it not to:
+- recording an output (the default, or a `--source` ending in `.monitor`):
+  if PipeWire has to pick a target itself, it may only pick an output;
+- any other `--source` you name: if it is missing, or disappears later
+  (a USB device unplugged), scatch stops rather than record something else.
 
 ## How it works
 

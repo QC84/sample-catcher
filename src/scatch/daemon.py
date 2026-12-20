@@ -74,22 +74,30 @@ THRESHOLDS = {
 SILENCE_PEAK = 10 ** (THRESHOLDS["silence_dbfs"] / 20)   # dBFS -> linear: 0.001
 
 
+def is_monitor(source: str) -> bool:
+    """True for "what an output plays": the default, or any "<output>.monitor"."""
+    return source == DEFAULT_SOURCE or source.endswith(".monitor")
+
+
 def parec_cmd(source: str, rate: int, channels: int) -> list[str]:
     """Build the parec command line (a pure function, so it is testable)."""
     # Never record something other than what was asked. By default, when
     # the requested source doesn't exist, WirePlumber (PipeWire's session
     # manager) quietly links the stream to the default *input*: usually
     # your microphone. These properties forbid that.
-    safety = ["--property=node.dont-fallback=true"]  # target missing: fail instead
-    if source == DEFAULT_SOURCE:
-        # "I want an output's monitor": if WirePlumber ever has to choose a
-        # target itself (e.g. the output was unplugged), it picks the default
-        # output's monitor, never a microphone.
-        safety.append("--property=stream.capture.sink=true")
+    if is_monitor(source):
+        # "I want an output's monitor": whenever WirePlumber picks a target
+        # itself (output unplugged, unknown name...), it chooses among
+        # outputs only, never a microphone.
+        # Not node.dont-fallback here: WirePlumber re-checks targets on any
+        # graph change (even a volume key), fails to find a monitor by its
+        # ".monitor" name, and with that property kills the stream.
+        safety = ["--property=stream.capture.sink=true"]
     else:
-        # A source you named: if it disappears, stop rather than record
-        # whatever WirePlumber would reconnect us to.
-        safety.append("--property=node.dont-reconnect=true")
+        # A source you named (e.g. a microphone): missing at start, fail;
+        # disappearing later, stop. Never record a substitute.
+        safety = ["--property=node.dont-fallback=true",
+                  "--property=node.dont-reconnect=true"]
     return [
         "parec",
         f"--device={source}",
