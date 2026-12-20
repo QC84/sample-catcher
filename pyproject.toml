@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scatch"
-version = "0.1.0"
+dynamic = ["version"]  # read from scatch/__init__.py, so it is written once
 description = "Rolling loopback-audio buffer: save the last few minutes of what you heard."
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -23,8 +23,16 @@ dev = ["pytest", "ruff"]
 # Installing the package creates a `scatch` command that calls cli.main().
 scatch = "scatch.cli:main"
 
+[tool.setuptools.dynamic]
+version = {attr = "scatch.__version__"}
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff.lint]
+# On top of ruff's defaults: flag `except Exception` (BLE), so each one
+# needs a reason in a `# noqa: BLE001` comment.
+extend-select = ["BLE"]

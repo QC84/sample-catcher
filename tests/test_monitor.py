@@ -8,7 +8,8 @@ from scatch import monitor
 from scatch.daemon import THRESHOLDS
 
 STATUS = {
-    "filled_s": 75, "capacity_s": 120, "ram_bytes": 46 * 1024**2,
+    "ok": True, "filled_s": 75, "capacity_s": 120, "ram_bytes": 46 * 1024**2,
+    "sample_format": "24-bit",
     "source": "@DEFAULT_MONITOR@", "format": "flac", "rate": 48000, "dir": "/home/q/Samples",
     "peak": [0.5, 1.0], "clip": True, "silent_s": 0.0, "peak_window": 0.5,
     "thresholds": THRESHOLDS,

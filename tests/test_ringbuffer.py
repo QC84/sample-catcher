@@ -63,3 +63,24 @@ def test_snapshot_is_a_copy():
     snap = rb.snapshot()
     rb.write(numbered(4, 4))  # overwrite everything
     assert values(snap) == [0, 1, 2, 3]  # the frozen copy didn't change
+
+
+def test_exact_capacity_write_when_head_is_not_at_zero():
+    rb = RingBuffer(8, 2)
+    rb.write(numbered(0, 3))
+    rb.write(numbered(3, 8))  # exactly one full buffer, starting mid-array
+    assert values(rb.snapshot()) == list(range(3, 11))
+
+
+def test_oversized_write_when_head_is_not_at_zero():
+    rb = RingBuffer(8, 2)
+    rb.write(numbered(0, 5))
+    rb.write(numbered(5, 20))
+    assert values(rb.snapshot()) == list(range(17, 25))
+
+
+def test_capacity_one():
+    rb = RingBuffer(1, 2)
+    rb.write(numbered(0, 3))
+    rb.write(numbered(3, 1))
+    assert values(rb.snapshot()) == [3]

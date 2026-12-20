@@ -1,6 +1,15 @@
 import argparse
 
+import pytest
+
 from scatch import cli
+
+
+@pytest.fixture(autouse=True)
+def plenty_of_ram(monkeypatch):
+    # Results must not depend on the machine running the tests. Tests about
+    # the RAM limit override this with their own value.
+    monkeypatch.setattr(cli, "available_ram", lambda: 16 * 1024**3)
 
 
 def args(**kw) -> argparse.Namespace:

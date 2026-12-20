@@ -114,7 +114,7 @@ class CpuMeter:
 
 def render(st: dict, width: int, perf: str = "") -> Panel:
     # What scatch was started with; rewiring in qpwgraph isn't reflected.
-    source = ("default output" if st["source"] == "@DEFAULT_MONITOR@"
+    source = ("default output" if st["source"] == ipc.DEFAULT_SOURCE
               else st["source"]) + ', node "scatch"'
     clip = Text(" CLIP ", style="bold white on red") if st["clip"] else Text("")
     fill_text = fill(st["filled_s"], st["capacity_s"])
@@ -129,7 +129,7 @@ def render(st: dict, width: int, perf: str = "") -> Panel:
                                             width - 12 - len(fill_text)), "  ", fill_text),
         Text(""),
         Text(f"Source  {source}"),
-        Text(f"Format  {st['format']}, {st['rate']} Hz, 24-bit   "
+        Text(f"Format  {st['format']}, {st['rate']} Hz, {st['sample_format']}   "
              f"RAM {st['ram_bytes'] / 1024**2:.0f} MB"),
         Text(f"Folder  {st['dir']}"),
         Text(f"Saves   {st['saves']}"
@@ -203,6 +203,10 @@ def run(fps: int) -> int:
                 except (OSError, ConnectionError, ValueError):
                     live.stop()
                     console.print("scatch is not running.")
+                    return 1
+                if not st.get("ok"):  # the daemon reported an error
+                    live.stop()
+                    console.print(f"scatch error: {st.get('error')}")
                     return 1
                 live.update(render(st, width, meter.text), refresh=True)
                 meter.frame()
