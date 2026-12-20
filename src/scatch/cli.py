@@ -79,7 +79,32 @@ def confirm_memory(args: argparse.Namespace) -> bool:
     return answer in ("", "y", "yes")
 
 
+START_USAGE = """\
+scatch start needs three settings:
+
+  --buffer DURATION   how much recent audio to keep in memory: 30s, 2m, 1m30s, 1h
+                      (about 22 MB of RAM per minute)
+  --dir FOLDER        folder the save dialog opens in (created if missing)
+  --format flac|wav   flac: lossless, about half the size of wav, stores tags
+                      wav:  plain uncompressed audio, opens anywhere
+
+Optional:
+  -y, --yes           start without asking to confirm the memory use
+
+Example:
+  scatch start --buffer 2m --dir ~/Samples --format flac
+
+All options: scatch start --help"""
+
+
 def cmd_start(args: argparse.Namespace) -> int:
+    required = (("--buffer", args.buffer), ("--dir", args.dir), ("--format", args.format))
+    missing = [flag for flag, value in required if value is None]
+    if missing:
+        print(f"Missing: {', '.join(missing)}\n")
+        print(START_USAGE)
+        return 2  # 2 = "wrong usage", the Unix convention argparse also follows
+
     if ipc.daemon_running():
         print("scatch is already running (use `scatch stop` first).")
         return 1
@@ -189,12 +214,14 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("start", help="start capturing in the background")
-    s.add_argument("--buffer", type=parse_duration, default=parse_duration("2m"),
-                   help="how much audio to keep, e.g. 30s, 2m, 1m30s (default 2m)")
-    s.add_argument("--dir", type=Path, default=Path("~/Samples"),
-                   help="default save folder (default ~/Samples)")
-    s.add_argument("--format", choices=["flac", "wav"], default="flac",
-                   help="file format (default flac: lossless, about half the size of wav)")
+    # --buffer, --dir and --format have no default on purpose: scatch never
+    # guesses. cmd_start explains them if any is missing.
+    s.add_argument("--buffer", type=parse_duration,
+                   help="REQUIRED. How much audio to keep, e.g. 30s, 2m, 1m30s")
+    s.add_argument("--dir", type=Path,
+                   help="REQUIRED. Folder the save dialog opens in")
+    s.add_argument("--format", choices=["flac", "wav"],
+                   help="REQUIRED. flac (lossless, about half the size) or wav")
     s.add_argument("--rate", type=int, default=48000, help="sample rate in Hz (default 48000)")
     s.add_argument("--source", default="@DEFAULT_MONITOR@",
                    help="PulseAudio/PipeWire source to record (default: monitor of the default output)")

@@ -28,7 +28,7 @@ environment for `scatch` and puts the command in `~/.local/bin`.
 ## Use
 
 ```sh
-scatch start --buffer 2m --dir ~/Samples --format flac
+scatch start --buffer 2m --dir ~/Samples --format flac   # all three are required
 # ...listen to music...
 scatch save    # keep what you just heard
 scatch stop
@@ -36,9 +36,9 @@ scatch stop
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--buffer` | `2m` | How much audio to keep: `45s`, `2m`, `1m30s`, `1h` |
-| `--dir` | `~/Samples` | Folder the save dialog opens in |
-| `--format` | `flac` | `flac` (lossless, about half the size) or `wav` |
+| `--buffer` | required | How much audio to keep: `45s`, `2m`, `1m30s`, `1h` |
+| `--dir` | required | Folder the save dialog opens in |
+| `--format` | required | `flac` (lossless, about half the size) or `wav` |
 | `--rate` | `48000` | Sample rate in Hz |
 | `--source` | `@DEFAULT_MONITOR@` | What to record. The default is "what's playing on your default output" |
 | `-y`, `--yes` | off | Don't ask to confirm the memory use (for scripts) |
