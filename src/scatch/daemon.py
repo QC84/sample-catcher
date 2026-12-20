@@ -53,10 +53,12 @@ from .ringbuffer import RingBuffer
 BYTES_PER_SAMPLE = 4  # we ask parec for 32-bit floats ("float32le")
 CHUNK_FRAMES = 1024   # frames read per loop: ~21 ms at 48 kHz
 NODE_NAME = "scatch"  # the name qpwgraph shows
+DEFAULT_SOURCE = "@DEFAULT_MONITOR@"  # monitor of the default output
 BLOCKS_PER_SECOND = 40  # envelope resolution: one peak per 25 ms,
                         # enough new data for `scatch monitor --fps 30`
 CLIP_HOLD_S = 2.0       # keep the CLIP flag lit this long after a clip
 CLIENT_TIMEOUT_S = 5.0  # a client must send its request within this time
+STARTUP_WAIT_S = 3.0    # how long to wait for the first audio from parec
 PARTIAL_GLOB = ".scatch-*.partial.*"  # temp files of saves in progress
 PARTIAL_MAX_AGE_S = 3600
 
@@ -73,6 +75,20 @@ SILENCE_PEAK = 10 ** (THRESHOLDS["silence_dbfs"] / 20)   # dBFS -> linear: 0.001
 
 def parec_cmd(source: str, rate: int, channels: int) -> list[str]:
     """Build the parec command line (a pure function, so it is testable)."""
+    # Never record something other than what was asked. By default, when
+    # the requested source doesn't exist, WirePlumber (PipeWire's session
+    # manager) quietly links the stream to the default *input*: usually
+    # your microphone. These properties forbid that.
+    safety = ["--property=node.dont-fallback=true"]  # target missing: fail instead
+    if source == DEFAULT_SOURCE:
+        # "I want an output's monitor": if WirePlumber ever has to choose a
+        # target itself (e.g. the output was unplugged), it picks the default
+        # output's monitor, never a microphone.
+        safety.append("--property=stream.capture.sink=true")
+    else:
+        # A source you named: if it disappears, stop rather than record
+        # whatever WirePlumber would reconnect us to.
+        safety.append("--property=node.dont-reconnect=true")
     return [
         "parec",
         f"--device={source}",
@@ -86,6 +102,7 @@ def parec_cmd(source: str, rate: int, channels: int) -> list[str]:
         "--stream-name=rolling buffer",
         # --property sets a PipeWire node property on the stream.
         f"--property=node.name={NODE_NAME}",
+        *safety,
     ]
 
 
@@ -118,25 +135,57 @@ class Daemon:
         # One save at a time: each one holds a full copy of the buffer in
         # RAM, and the RAM limit at start only allows for one copy.
         self._save_lock = threading.Lock()
+        self.first_audio = threading.Event()  # set when parec's first data arrives
 
     # ---- capture -------------------------------------------------------
 
     def start_capture(self) -> None:
         cmd = parec_cmd(self.source, self.rate, self.channels)
         log("running: " + shlex.join(cmd))
-        self.parec = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+        # process_group=0 puts parec in its own process group, so Ctrl+C in
+        # the terminal (foreground mode) reaches only us; we then stop parec
+        # ourselves, in order, instead of both dying at the same moment.
+        self.parec = subprocess.Popen(cmd, stdout=subprocess.PIPE, process_group=0)
         threading.Thread(target=self._capture_loop, daemon=True).start()
 
+    def wait_until_capturing(self, timeout: float = STARTUP_WAIT_S) -> str:
+        """Before opening the socket, check that parec actually works.
+
+        Returns "audio" (data is flowing), "failed" (parec exited, e.g. a
+        wrong --source) or "timeout" (parec runs but sent nothing yet).
+        Without this, `scatch start` could report success for a daemon
+        whose parec died a moment later.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.first_audio.wait(0.05):
+                return "audio"
+            if not self.running or self.parec.poll() is not None:
+                return "failed"
+        return "timeout"
+
     def _capture_loop(self) -> None:
+        # Any unexpected error must stop the daemon visibly. Otherwise this
+        # thread would die alone, while the daemon keeps answering and
+        # `scatch save` saves stale audio.
+        try:
+            self._capture()
+        except Exception as exc:  # noqa: BLE001 -- log whatever it is, then stop
+            log(f"capture failed: {exc!r}; shutting down")
+            self.shutdown()
+
+    def _capture(self) -> None:
         bytes_per_frame = self.channels * BYTES_PER_SAMPLE
         stream = self.parec.stdout
         leftover = b""
         while self.running:
             data = stream.read1(CHUNK_FRAMES * bytes_per_frame)
-            if not data:  # parec exited (e.g. sound server restarted)
-                log("parec stopped producing audio; shutting down")
-                self.shutdown()
+            if not data:  # parec exited
+                if self.running:  # not because we asked it to (scatch stop)
+                    log("parec stopped unexpectedly (sound server restarted?); shutting down")
+                    self.shutdown()
                 return
+            self.first_audio.set()
             data = leftover + data
             # A read may end mid-frame; keep the partial frame for next time.
             usable = len(data) - len(data) % bytes_per_frame
@@ -335,7 +384,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--channels", type=int, default=2)
     p.add_argument("--dir", type=Path, required=True)
     p.add_argument("--format", choices=["flac", "wav"], default="flac")
-    p.add_argument("--source", default="@DEFAULT_MONITOR@")
+    p.add_argument("--source", default=DEFAULT_SOURCE)
     a = p.parse_args(argv)
 
     # Single instance: keep the lock until this process exits (the kernel
@@ -352,6 +401,14 @@ def main(argv: list[str] | None = None) -> None:
     signal.signal(signal.SIGINT, lambda *_: d.shutdown())
     d.clean_old_partials()
     d.start_capture()
+    state = d.wait_until_capturing()
+    if state == "failed":
+        # parec's own error message is just above in the log.
+        log("parec failed to start; check --source and that PipeWire is running")
+        d.shutdown()
+        sys.exit(1)
+    if state == "timeout":
+        log(f"no audio from parec after {STARTUP_WAIT_S:g}s; starting anyway")
     d.serve()
     sys.exit(0)
 

@@ -40,8 +40,8 @@ scatch stop
 | `--buffer` | required | How much audio to keep: `45s`, `2m`, `1m30s`, `1h` |
 | `--dir` | required | Folder the save dialog opens in. If it doesn't exist, `scatch start` says so before asking to continue, then creates it |
 | `--format` | required | `flac` (lossless, about half the size) or `wav` |
-| `--rate` | `48000` | Sample rate in Hz |
-| `--source` | `@DEFAULT_MONITOR@` | What to record. The default is "what you hear on your default output" |
+| `--rate` | `48000` | Sample rate in Hz, 8000 to 192000 |
+| `--source` | `@DEFAULT_MONITOR@` | What to record. The default is "what you hear on your default output". Another name must exist (`pactl list short sources`): scatch refuses unknown names |
 | `-y`, `--yes` | off | Don't ask to confirm the memory use (for scripts) |
 | `--foreground` | off | Run in the terminal (Ctrl+C to stop), useful for debugging |
 
@@ -112,6 +112,12 @@ Two caveats:
   recreated. To keep them, save your wiring as a qpwgraph *patchbay*
   (Patchbay > Save, then enable Patchbay > Activated): qpwgraph then
   reconnects scatch whenever it reappears.
+
+scatch never switches to another source by itself. Left alone, PipeWire
+would record your default *input* (usually the microphone) when the
+requested source doesn't exist; scatch tells it not to. If a source you
+named with `--source` disappears (a USB device unplugged), scatch stops
+rather than record something else.
 
 ## How it works
 

@@ -60,6 +60,7 @@ def human(n: float) -> str:
 
 
 MIN_BUFFER_S = 1.0     # shorter than this can't hold anything useful
+MIN_RATE, MAX_RATE = 8000, 192000  # Hz: telephone quality to high-end studio
 MAX_RAM_SHARE = 0.5    # the buffer may use at most half of available RAM,
                        # because saving briefly needs a second copy of it
 
@@ -154,6 +155,39 @@ def default_output_name() -> str | None:
     return match.group(1) if match else None
 
 
+def list_sources() -> list[str] | None:
+    """Names of the sources the sound server knows, or None if we can't ask.
+
+    `pactl` comes with parec (package pulseaudio-utils). Its short list has
+    one source per line, tab-separated: id, name, driver, format, state.
+    Monitors of outputs are sources too (their names end in ".monitor").
+    """
+    try:
+        out = subprocess.run(["pactl", "list", "short", "sources"], capture_output=True,
+                             text=True, timeout=3, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return [line.split("\t")[1] for line in out.splitlines() if line.count("\t") >= 1]
+
+
+def check_source(source: str) -> bool:
+    """Refuse a source name the sound server doesn't know.
+
+    Otherwise PipeWire would record its default input instead, usually the
+    microphone (the daemon also forbids that fallback; this check gives a
+    clear message before anything starts).
+    """
+    if source == DEFAULT_SOURCE:
+        return True
+    known = list_sources()
+    if known is None or source in known:  # can't check: rely on the daemon's guard
+        return True
+    print(f"Unknown source {source!r}. Sources available now:")
+    for name in known:
+        print(f"  {name}")
+    return False
+
+
 def describe_source(source: str) -> str:
     """Say plainly what will be recorded, before anything starts."""
     if source != DEFAULT_SOURCE:
@@ -178,6 +212,10 @@ def cmd_start(args: argparse.Namespace) -> int:
     if args.buffer < MIN_BUFFER_S:
         print(f"--buffer must be at least {MIN_BUFFER_S:g}s.")
         return 2
+    if not MIN_RATE <= args.rate <= MAX_RATE:
+        # 0 or a tiny rate used to kill the capture thread silently.
+        print(f"--rate must be between {MIN_RATE} and {MAX_RATE} Hz (got {args.rate}).")
+        return 2
 
     # The lock, not a ping: a daemon busy encoding a save may not answer a
     # ping in time, and we must never start a second one next to it.
@@ -186,6 +224,9 @@ def cmd_start(args: argparse.Namespace) -> int:
         return 1
     if not shutil.which("parec"):
         print("`parec` not found: sudo apt install pulseaudio-utils")
+        return 1
+    if not check_source(args.source):
+        print("Not started.")
         return 1
 
     print(describe_source(args.source))
@@ -200,9 +241,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(f"Can't create {out_dir}: {exc.strerror or exc}")
         return 1
 
-    # We start the daemon as a separate Python process running daemon.py.
-    daemon_cmd = [
-        sys.executable, "-m", "scatch.daemon",
+    daemon_args = [
         "--seconds", str(args.buffer),
         "--rate", str(args.rate),
         "--dir", str(out_dir),
@@ -210,20 +249,31 @@ def cmd_start(args: argparse.Namespace) -> int:
         "--source", args.source,
     ]
     if args.foreground:
-        # Stay attached to this terminal; Ctrl+C stops it. Handy for debugging.
-        return subprocess.call(daemon_cmd)
+        # Run the daemon right here, in this process, attached to the
+        # terminal. Ctrl+C then goes to the daemon's own handler, which shuts
+        # down cleanly. (It used to run as a child process, which Python's
+        # subprocess module killed with SIGKILL on Ctrl+C: no cleanup.)
+        from . import daemon
+        try:
+            daemon.main(daemon_args)
+        except SystemExit as exc:  # daemon.main() ends with sys.exit(code)
+            return exc.code or 0
+        return 0
 
+    # Otherwise, start the daemon as a separate Python process running daemon.py.
+    daemon_cmd = [sys.executable, "-m", "scatch.daemon", *daemon_args]
     log_path = ipc.runtime_dir() / "daemon.log"
     with open(log_path, "w") as log:
         # start_new_session=True detaches the daemon from this terminal, so it
         # keeps running after you close it.
-        daemon = subprocess.Popen(daemon_cmd, stdout=log, stderr=subprocess.STDOUT,
-                                  stdin=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen(daemon_cmd, stdout=log, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
 
-    # Wait up to 5 s for the daemon to open its socket.
-    for _ in range(50):
+    # Wait up to 10 s for the daemon to open its socket. It first waits up
+    # to 3 s for parec's first audio, to be sure capture really works.
+    for _ in range(100):
         time.sleep(0.1)
-        if daemon.poll() is not None:
+        if proc.poll() is not None:
             # It exited: don't let another daemon's reply pass for success
             # (e.g. two `scatch start` at once: the second one exits).
             break
@@ -395,7 +445,7 @@ def main(argv: list[str] | None = None) -> int:
                         "(created after you confirm, if missing)")
     s.add_argument("--format", choices=["flac", "wav"],
                    help="REQUIRED. flac (lossless, about half the size) or wav")
-    s.add_argument("--rate", type=int, default=48000, help="sample rate in Hz (default 48000)")
+    s.add_argument("--rate", type=int, default=48000, help="sample rate in Hz, 8000 to 192000 (default 48000)")
     s.add_argument("--source", default=DEFAULT_SOURCE,
                    help="PulseAudio/PipeWire source to record (default: monitor of the default output)")
     s.add_argument("-y", "--yes", action="store_true",

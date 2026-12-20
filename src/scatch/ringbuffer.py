@@ -21,6 +21,9 @@ import numpy as np
 
 class RingBuffer:
     def __init__(self, capacity_frames: int, channels: int):
+        if capacity_frames < 1:
+            # With 0, write() would misbehave: frames[-0:] is the whole array.
+            raise ValueError(f"capacity must be at least 1 frame, got {capacity_frames}")
         # One row per audio frame, one column per channel (left, right).
         self._data = np.zeros((capacity_frames, channels), dtype=np.float32)
         self._capacity = capacity_frames
