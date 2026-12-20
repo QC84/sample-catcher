@@ -12,6 +12,7 @@ requires-python = ">=3.11"
 dependencies = [
     "numpy",
     "soundfile",  # wraps libsndfile, which writes FLAC and WAV
+    "rich",       # terminal drawing for `scatch monitor`
 ]
 
 [project.optional-dependencies]

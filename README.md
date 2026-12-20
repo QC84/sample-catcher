@@ -31,13 +31,14 @@ environment for `scatch` and puts the command in `~/.local/bin`.
 scatch start --buffer 2m --dir ~/Samples --format flac   # these three are required
 # ...listen to music...
 scatch save    # keep what you just heard
+scatch monitor --fps 10   # live view (optional), see below
 scatch stop
 ```
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--buffer` | required | How much audio to keep: `45s`, `2m`, `1m30s`, `1h` |
-| `--dir` | required | Folder the save dialog opens in |
+| `--dir` | required | Folder the save dialog opens in. If it doesn't exist, `scatch start` says so before asking to continue, then creates it |
 | `--format` | required | `flac` (lossless, about half the size) or `wav` |
 | `--rate` | `48000` | Sample rate in Hz |
 | `--source` | `@DEFAULT_MONITOR@` | What to record. The default is "what you hear on your default output" |
@@ -56,6 +57,31 @@ Limits: the buffer must be at least 1 s, and at most half your available
 RAM (so the copy made while saving still fits). Above that, `scatch start`
 refuses, even with `--yes`.
 
+
+## Live view: `scatch monitor`
+
+Opens a view of the running scatch in your terminal, refreshed `--fps`
+times a second (required, 1 to 30: 10 is plenty, 30 is fluid). The bottom
+line shows the monitor's own measured CPU use, e.g. `Monitor: 30 fps · 2.1% CPU`.
+It doesn't include what your terminal app spends drawing, which is often
+the larger part: compare in your system monitor if in doubt.
+
+It is a sanity check, so you don't miss a sample because nothing was
+actually coming in, or the level was far too low:
+
+- **● RECORDING**, or a red **⚠ SILENT for 12s** once nothing above −60 dBFS
+  has come in for more than 5 s
+- a gain verdict on the loudest peak of the last 10 s: **Level OK**,
+  **Too quiet** (below −30 dBFS) or **CLIPPING** (0 dBFS reached)
+- left/right level meters in dBFS, with a red **CLIP** flag for 2 s after a clip
+- buffer fill as a bar and `45/3600s (1%)`
+- source, format, RAM, folder, number of saves and the last saved file
+- the thresholds above, so you always know what the warnings mean
+
+It takes over the terminal like `htop` does, and your previous output comes
+back when you close it. `q` or Ctrl+C closes the view only; capture keeps running. You can open and close
+it as often as you like. While a save is being encoded, the view pauses for
+a moment.
 
 ## Choosing what to record (qpwgraph)
 
@@ -82,6 +108,7 @@ Two caveats:
 scatch start ──spawns──► daemon: parec → ring buffer (last N seconds, in RAM)
 scatch save  ──socket──► daemon copies the buffer, writes a temp file
              ◄─reply───  then scatch opens the save dialog and moves the file
+scatch monitor ─socket─► daemon replies with levels + fill, --fps times/second
 scatch stop  ──socket──► daemon exits
 ```
 

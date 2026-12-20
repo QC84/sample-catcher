@@ -1,7 +1,8 @@
-"""The `scatch` command: start / save / stop.
+"""The `scatch` command: start / save / monitor / stop.
 
     scatch start --buffer 2m --dir ~/Samples --format flac
     scatch save      # keep what you just heard
+    scatch monitor   # live view; q or Ctrl+C closes it, capture continues
     scatch stop
 """
 
@@ -63,8 +64,28 @@ MAX_RAM_SHARE = 0.5    # the buffer may use at most half of available RAM,
                        # because saving briefly needs a second copy of it
 
 
+def check_folder(folder: Path | None) -> bool:
+    """Say if the save folder will be created, so a typo doesn't go unnoticed.
+
+    Returns False if the path exists but is a file (it can't be used).
+    """
+    if folder is None:
+        return True
+    folder = folder.expanduser().resolve()
+    if folder.is_dir():
+        return True
+    if folder.exists():
+        print(f"Refused: {folder} exists but is not a folder.")
+        return False
+    print(f"Folder {folder} doesn't exist and will be created.")
+    return True
+
+
 def confirm_memory(args: argparse.Namespace) -> bool:
     """Tell the user how much RAM the buffer takes and ask whether to go on.
+
+    Also announces a save folder that doesn't exist yet, right before the
+    question, so you can answer "n" if it was a typo.
 
     Hard limit: refuse (even with --yes) a buffer bigger than half the
     available RAM. Otherwise the copy made while saving would not fit, and
@@ -81,6 +102,8 @@ def confirm_memory(args: argparse.Namespace) -> bool:
             print(f"Refused: the limit is half your available RAM, {human(limit)}, "
                   f"about {limit / buffer_bytes(60, args.rate):.0f} minutes of buffer.")
             return False
+    if not check_folder(args.dir):
+        return False
     if args.yes:
         return True
     if not sys.stdin.isatty():
@@ -96,7 +119,8 @@ scatch start needs three settings:
 
   --buffer DURATION   how much recent audio to keep in memory: 30s, 2m, 1m30s, 1h
                       (about 22 MB of RAM per minute)
-  --dir FOLDER        folder the save dialog opens in (created if missing)
+  --dir FOLDER        folder the save dialog opens in (if it doesn't exist,
+                      scatch says so and creates it once you confirm)
   --format flac|wav   flac: lossless, about half the size of wav, stores tags
                       wav:  plain uncompressed audio, opens anywhere
 
@@ -168,7 +192,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         return 1
 
     out_dir = args.dir.expanduser().resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)  # only after confirmation
 
     # We start the daemon as a separate Python process running daemon.py.
     daemon_cmd = [
@@ -240,9 +264,42 @@ def cmd_save(args: argparse.Namespace) -> int:
     # Step 3: move the temp file into place (copies across filesystems).
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(tmp, target)
+    try:  # tell the daemon, for `scatch monitor`'s save count; not critical
+        ipc.request({"cmd": "saved", "path": str(target)}, timeout=2)
+    except (OSError, ConnectionError, ValueError):
+        pass
     notify(f"saved {target.name}")
     print(f"saved {target}")
     return 0
+
+
+# ---- monitor -------------------------------------------------------------
+
+MONITOR_USAGE = """\
+scatch monitor needs one setting:
+
+  --fps N             refreshes per second, 1 to 30
+                      10 is smooth enough for a sanity check; 30 is fluid
+                      but costs more CPU (shown live at the bottom of the view)
+
+Example:
+  scatch monitor --fps 10"""
+
+
+def cmd_monitor(args: argparse.Namespace) -> int:
+    if args.fps is None:
+        print("Missing: --fps\n")
+        print(MONITOR_USAGE)
+        return 2
+    # Imported here, not at the top, so other commands don't load rich.
+    from .monitor import MAX_FPS, MIN_FPS, run
+    if not MIN_FPS <= args.fps <= MAX_FPS:
+        print(f"--fps must be between {MIN_FPS} and {MAX_FPS} (got {args.fps}).")
+        return 2
+    if not ipc.daemon_running():
+        print("scatch is not running: start it with `scatch start`.")
+        return 1
+    return run(args.fps)
 
 
 # ---- stop ----------------------------------------------------------------
@@ -270,7 +327,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--buffer", type=parse_duration,
                    help="REQUIRED. How much audio to keep, e.g. 30s, 2m, 1m30s")
     s.add_argument("--dir", type=Path,
-                   help="REQUIRED. Folder the save dialog opens in")
+                   help="REQUIRED. Folder the save dialog opens in "
+                        "(created after you confirm, if missing)")
     s.add_argument("--format", choices=["flac", "wav"],
                    help="REQUIRED. flac (lossless, about half the size) or wav")
     s.add_argument("--rate", type=int, default=48000, help="sample rate in Hz (default 48000)")
@@ -283,6 +341,10 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=cmd_start)
 
     sub.add_parser("save", help="save the buffer (opens a file picker)").set_defaults(func=cmd_save)
+    m = sub.add_parser("monitor", help="live view of the buffer and levels (q or Ctrl+C closes it)")
+    m.add_argument("--fps", type=int,
+                   help="REQUIRED. Refreshes per second, 1 to 30")
+    m.set_defaults(func=cmd_monitor)
     sub.add_parser("stop", help="stop capturing").set_defaults(func=cmd_stop)
 
     args = p.parse_args(argv)

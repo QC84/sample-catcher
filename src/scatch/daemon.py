@@ -16,6 +16,14 @@ Where does "loopback" audio come from?
     asking PortAudio to find a monitor device, and works the same under
     X11 and Wayland, since audio has nothing to do with the display server.
 
+Waveform data for `scatch monitor`:
+    Copying a whole 1-hour buffer 10 times a second would be wasteful, so
+    the capture thread also keeps an "envelope": the loudest sample of
+    every 25 ms block, per channel, in a second, tiny ring buffer
+    (1 hour = 144,000 blocks x 2 channels = 1.2 MB). The `status` command
+    answers from that: current levels, how long it has been silent and the
+    loudest peak of the last 10 s (gain check).
+
 Threads in this process:
     - capture thread: reads parec's output, writes into the RingBuffer
     - main thread:    accepts socket connections and handles commands
@@ -41,6 +49,19 @@ from .ringbuffer import RingBuffer
 BYTES_PER_SAMPLE = 4  # we ask parec for 32-bit floats ("float32le")
 CHUNK_FRAMES = 1024   # frames read per loop: ~21 ms at 48 kHz
 NODE_NAME = "scatch"  # the name qpwgraph shows
+BLOCKS_PER_SECOND = 40  # envelope resolution: one peak per 25 ms,
+                        # enough new data for `scatch monitor --fps 30`
+CLIP_HOLD_S = 2.0       # keep the CLIP flag lit this long after a clip
+
+# Sanity-check thresholds for `scatch monitor`. They are sent with every
+# status reply, so the monitor displays exactly what is being applied.
+THRESHOLDS = {
+    "silence_dbfs": -60.0,  # below this counts as "nothing coming in"
+    "silence_after_s": 5,   # ...for this long before warning
+    "quiet_dbfs": -30.0,    # loudest peak of the window below this = too quiet
+    "window_s": 10,         # gain check window
+}
+SILENCE_PEAK = 10 ** (THRESHOLDS["silence_dbfs"] / 20)   # dBFS -> linear: 0.001
 
 
 def parec_cmd(source: str, rate: int, channels: int) -> list[str]:
@@ -77,6 +98,16 @@ class Daemon:
         self.buffer = RingBuffer(int(seconds * rate), channels)
         self.running = True
         self.parec: subprocess.Popen | None = None
+        # Envelope (see module docstring). `block` = frames per peak value.
+        self.block = rate // BLOCKS_PER_SECOND
+        # At least the gain check window, even with a shorter buffer.
+        env_seconds = max(seconds, THRESHOLDS["window_s"])
+        self.envelope = RingBuffer(int(env_seconds * BLOCKS_PER_SECOND), channels)
+        self._pending = np.zeros((0, channels), dtype=np.float32)
+        self.last_clip = float("-inf")   # time.monotonic() of the last clip
+        self.last_signal = time.monotonic()  # ...of the last non-silent block
+        self.saves = 0
+        self.last_file: str | None = None
 
     # ---- capture -------------------------------------------------------
 
@@ -103,7 +134,24 @@ class Daemon:
             # frombuffer reinterprets the bytes as floats without copying;
             # reshape turns the flat L R L R ... list into rows of [L, R].
             frames = np.frombuffer(data[:usable], dtype=np.float32)
-            self.buffer.write(frames.reshape(-1, self.channels))
+            frames = frames.reshape(-1, self.channels)
+            self.buffer.write(frames)
+            self.feed_envelope(frames)
+
+    def feed_envelope(self, frames: np.ndarray) -> None:
+        """Store the peak of each complete 25 ms block; keep the remainder."""
+        pending = np.concatenate((self._pending, frames))
+        usable = len(pending) - len(pending) % self.block
+        if usable:
+            # (n_blocks, block, channels) -> loudest absolute value per block.
+            peaks = np.abs(pending[:usable]).reshape(-1, self.block, self.channels).max(axis=1)
+            self.envelope.write(peaks)
+            # Float audio can go above 1.0 (0 dBFS); a file can't: that's a clip.
+            if (peaks >= 1.0).any():
+                self.last_clip = time.monotonic()
+            if (peaks > SILENCE_PEAK).any():
+                self.last_signal = time.monotonic()
+        self._pending = pending[usable:]
 
     # ---- commands ------------------------------------------------------
 
@@ -113,10 +161,44 @@ class Daemon:
             return {"ok": True}
         if cmd == "save":
             return self.snapshot_to_temp()
+        if cmd == "status":
+            return self.status()
+        if cmd == "saved":  # sent by `scatch save` once the file is in place
+            self.saves += 1
+            self.last_file = msg.get("path")
+            return {"ok": True}
         if cmd == "stop":
             self.shutdown()
             return {"ok": True}
         return {"ok": False, "error": f"unknown command {cmd!r}"}
+
+    def status(self) -> dict:
+        """Everything `scatch monitor` draws, cheap enough to ask 30x/second."""
+        env = self.envelope.snapshot()                 # oldest -> newest
+        loudest = env.max(axis=1) if len(env) else np.zeros(0, np.float32)
+        # Level meters: loudest sample of the last ~100 ms (4 blocks).
+        recent = env[-(BLOCKS_PER_SECOND // 10):]
+        peak = recent.max(axis=0) if len(env) else np.zeros(self.channels)
+        # Gain check: loudest peak over the last 10 s, L and R together.
+        window = loudest[-THRESHOLDS["window_s"] * BLOCKS_PER_SECOND:]
+        peak_window = float(window.max()) if len(window) else 0.0
+        return {
+            "ok": True,
+            "filled_s": len(self.buffer) / self.rate,
+            "capacity_s": self.buffer.capacity / self.rate,
+            "ram_bytes": self.buffer.nbytes,
+            "source": self.source,
+            "format": self.fmt,
+            "rate": self.rate,
+            "dir": str(self.out_dir),
+            "peak": [round(float(x), 5) for x in peak],
+            "clip": time.monotonic() - self.last_clip < CLIP_HOLD_S,
+            "silent_s": round(time.monotonic() - self.last_signal, 1),
+            "peak_window": round(peak_window, 5),
+            "thresholds": THRESHOLDS,
+            "saves": self.saves,
+            "last_file": self.last_file,
+        }
 
     def snapshot_to_temp(self) -> dict:
         # 1) Freeze: copy the buffer right now, before anything slow happens.
