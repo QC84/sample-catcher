@@ -89,12 +89,45 @@ scatch start needs three settings:
                       wav:  plain uncompressed audio, opens anywhere
 
 Optional:
+  --connect default|none
+                      default: record what your default output plays (default)
+                      none:    start unconnected; wire it yourself in qpwgraph
+                               (the node is called "scatch")
   -y, --yes           start without asking to confirm the memory use
 
 Example:
   scatch start --buffer 2m --dir ~/Samples --format flac
 
 All options: scatch start --help"""
+
+
+def default_output_name() -> str | None:
+    """Human name of the current default output, e.g. "Built-in Audio".
+
+    `wpctl` is WirePlumber's command-line tool (always there with PipeWire
+    on Debian). `inspect @DEFAULT_AUDIO_SINK@` prints the default output's
+    properties, one per line, like:   * node.description = "Built-in Audio"
+    Best effort: if anything goes wrong we just don't show the name.
+    """
+    try:
+        out = subprocess.run(["wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"],
+                             capture_output=True, text=True, timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r'node\.description = "(.*)"', out)
+    return match.group(1) if match else None
+
+
+def describe_source(connect: str) -> str:
+    """Say plainly what will be recorded, since --connect may be omitted."""
+    if connect == "none":
+        return ('Recording: nothing yet. The "scatch" node starts unconnected;\n'
+                "wire sources into it in qpwgraph.")
+    name = default_output_name()
+    now = f" (now: {name})" if name else ""
+    return (f"Recording: everything your default output plays{now}.\n"
+            "If you switch outputs, scatch follows. To pick sources yourself\n"
+            "in qpwgraph, start with --connect none.")
 
 
 def cmd_start(args: argparse.Namespace) -> int:
@@ -108,10 +141,11 @@ def cmd_start(args: argparse.Namespace) -> int:
     if ipc.daemon_running():
         print("scatch is already running (use `scatch stop` first).")
         return 1
-    if not shutil.which("parec"):
-        print("`parec` not found: sudo apt install pulseaudio-utils")
+    if not shutil.which("pw-record"):
+        print("`pw-record` not found: sudo apt install pipewire-bin")
         return 1
 
+    print(describe_source(args.connect))
     if not confirm_memory(args):
         print("Not started.")
         return 1
@@ -126,7 +160,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         "--rate", str(args.rate),
         "--dir", str(out_dir),
         "--format", args.format,
-        "--source", args.source,
+        "--connect", args.connect,
     ]
     if args.foreground:
         # Stay attached to this terminal; Ctrl+C stops it. Handy for debugging.
@@ -223,8 +257,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--format", choices=["flac", "wav"],
                    help="REQUIRED. flac (lossless, about half the size) or wav")
     s.add_argument("--rate", type=int, default=48000, help="sample rate in Hz (default 48000)")
-    s.add_argument("--source", default="@DEFAULT_MONITOR@",
-                   help="PulseAudio/PipeWire source to record (default: monitor of the default output)")
+    s.add_argument("--connect", choices=["default", "none"], default="default",
+                   help="default: record what your default output plays (default); "
+                        "none: leave the \"scatch\" node unlinked, to patch in qpwgraph")
     s.add_argument("-y", "--yes", action="store_true",
                    help="don't ask for confirmation of the memory use")
     s.add_argument("--foreground", action="store_true",

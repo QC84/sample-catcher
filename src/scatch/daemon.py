@@ -1,24 +1,33 @@
 """The background process: capture loopback audio forever, answer socket commands.
 
-Where does "loopback" audio come from?
-    On Debian 13 the sound server is PipeWire, which also speaks the
-    PulseAudio protocol (package pipewire-pulse). Every output device
-    ("sink") has a matching "monitor" source that carries exactly what is
-    being played. `@DEFAULT_MONITOR@` is a special name meaning "the monitor
-    of whatever output is currently the default".
+Where does the audio come from?
+    On Debian 13 the sound server is PipeWire. Every program that plays or
+    records sound is a "node" in a graph, with input and output "ports";
+    "links" connect output ports to input ports. qpwgraph draws that graph
+    and lets you drag links by hand.
 
-    We run `parec` (from pulseaudio-utils) to record that monitor and send
-    raw samples to our stdin pipe. This is simpler and more reliable than
-    asking PortAudio to find a monitor device, and works the same under
-    X11 and Wayland, since audio has nothing to do with the display server.
+    We run `pw-record` (PipeWire's own recorder, package pipewire-bin) and
+    give its node a fixed name, "scatch", with two input ports (stereo).
+    It writes raw samples to stdout, which we read through a pipe.
+
+    How the node gets linked depends on --connect:
+      default  pw-record asks the session manager (WirePlumber) to link it
+               to the *monitor* of the default output, i.e. what your
+               speakers play. `stream.capture.sink=true` is what says
+               "the output's monitor, not the default microphone".
+               If you change the default output, the link follows it.
+      none     `--target=0` means "don't link this node at all": it waits,
+               unconnected, for you to patch it in qpwgraph.
 
 Threads in this process:
-    - capture thread: reads parec's output, writes into the RingBuffer
+    - capture thread: reads pw-record's output, writes into the RingBuffer
     - main thread:    accepts socket connections and handles commands
 """
 
 import argparse
+import json
 import os
+import shlex
 import signal
 import socket
 import subprocess
@@ -33,8 +42,37 @@ import soundfile as sf
 from . import ipc
 from .ringbuffer import RingBuffer
 
-BYTES_PER_SAMPLE = 4  # we ask parec for 32-bit floats ("float32le")
+BYTES_PER_SAMPLE = 4  # we ask pw-record for 32-bit floats ("f32")
+NODE_NAME = "scatch"  # the name qpwgraph shows
 CHUNK_FRAMES = 1024   # frames read per loop: ~21 ms at 48 kHz
+
+
+def pw_record_cmd(rate: int, channels: int, connect: str) -> list[str]:
+    """Build the pw-record command line (a pure function, so it is testable).
+
+    Flags are from `man pw-cat` (pw-record is pw-cat in record mode).
+    """
+    props = {
+        "node.name": NODE_NAME,
+        "node.description": "scatch rolling buffer",  # label in GUIs
+        "media.name": NODE_NAME,       # otherwise "-", our output "file"
+        # Only meaningful when auto-linking: pick a monitor, not a mic.
+        "stream.capture.sink": connect == "default",
+    }
+    cmd = [
+        "pw-record",
+        "--raw",                       # no file header, just samples
+        "--format=f32",                # 32-bit float, what our buffer stores
+        f"--rate={rate}",
+        f"--channels={channels}",
+        "--latency=50ms",
+        "--properties=" + json.dumps(props),
+    ]
+    if connect == "none":
+        # No --target at all means "let WirePlumber choose" (default).
+        cmd.append("--target=0")
+    cmd.append("-")                    # "-" = write to stdout
+    return cmd
 
 
 def log(message: str) -> None:
@@ -44,40 +82,32 @@ def log(message: str) -> None:
 
 class Daemon:
     def __init__(self, seconds: float, rate: int, channels: int,
-                 out_dir: Path, fmt: str, source: str):
+                 out_dir: Path, fmt: str, connect: str):
         self.rate = rate
         self.channels = channels
         self.out_dir = out_dir
         self.fmt = fmt
-        self.source = source
+        self.connect = connect
         self.buffer = RingBuffer(int(seconds * rate), channels)
         self.running = True
-        self.parec: subprocess.Popen | None = None
+        self.recorder: subprocess.Popen | None = None
 
     # ---- capture -------------------------------------------------------
 
     def start_capture(self) -> None:
-        cmd = [
-            "parec",
-            f"--device={self.source}",
-            "--format=float32le",
-            f"--rate={self.rate}",
-            f"--channels={self.channels}",
-            "--raw",                  # no file header, just samples
-            "--latency-msec=50",
-        ]
-        log("running: " + " ".join(cmd))
-        self.parec = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+        cmd = pw_record_cmd(self.rate, self.channels, self.connect)
+        log("running: " + shlex.join(cmd))
+        self.recorder = subprocess.Popen(cmd, stdout=subprocess.PIPE)
         threading.Thread(target=self._capture_loop, daemon=True).start()
 
     def _capture_loop(self) -> None:
         bytes_per_frame = self.channels * BYTES_PER_SAMPLE
-        stream = self.parec.stdout
+        stream = self.recorder.stdout
         leftover = b""
         while self.running:
             data = stream.read1(CHUNK_FRAMES * bytes_per_frame)
-            if not data:  # parec exited (e.g. sound server restarted)
-                log("parec stopped producing audio; shutting down")
+            if not data:  # pw-record exited (e.g. PipeWire restarted)
+                log("pw-record stopped producing audio; shutting down")
                 self.shutdown()
                 return
             data = leftover + data
@@ -122,8 +152,8 @@ class Daemon:
 
     def shutdown(self) -> None:
         self.running = False
-        if self.parec and self.parec.poll() is None:
-            self.parec.terminate()
+        if self.recorder and self.recorder.poll() is None:
+            self.recorder.terminate()
 
     # ---- socket server -------------------------------------------------
 
@@ -162,10 +192,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--channels", type=int, default=2)
     p.add_argument("--dir", type=Path, required=True)
     p.add_argument("--format", choices=["flac", "wav"], default="flac")
-    p.add_argument("--source", default="@DEFAULT_MONITOR@")
+    p.add_argument("--connect", choices=["default", "none"], required=True)
     a = p.parse_args(argv)
 
-    d = Daemon(a.seconds, a.rate, a.channels, a.dir, a.format, a.source)
+    d = Daemon(a.seconds, a.rate, a.channels, a.dir, a.format, a.connect)
     # Ctrl+C (foreground mode) or `kill` both lead to a clean shutdown.
     signal.signal(signal.SIGTERM, lambda *_: d.shutdown())
     signal.signal(signal.SIGINT, lambda *_: d.shutdown())
