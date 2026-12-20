@@ -1,0 +1,27 @@
+# Runs on every push and pull request. GitHub shows a ✓ or ✗ on the PR.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # 3.11 = oldest we support (pyproject), 3.13 = what Debian 13 ships.
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      # Installs scatch plus the [dev] extras (pytest, ruff) from pyproject.toml.
+      # The soundfile wheel bundles libsndfile, so no apt step is needed.
+      - run: pip install .[dev]
+      - name: Lint
+        run: ruff check .
+      - name: Tests
+        run: pytest -v

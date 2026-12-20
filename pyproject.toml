@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]  # 77+ understands the SPDX `license` string below
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scatch"
+version = "0.1.0"
+description = "Rolling loopback-audio buffer: save the last few minutes of what you heard."
+readme = "README.md"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "soundfile",  # wraps libsndfile, which writes FLAC and WAV
+]
+
+[project.optional-dependencies]
+# `pip install .[dev]` adds the tools used by the tests and CI.
+dev = ["pytest", "ruff"]
+
+[project.scripts]
+# Installing the package creates a `scatch` command that calls cli.main().
+scatch = "scatch.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
