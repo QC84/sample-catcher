@@ -5,6 +5,7 @@ Instead we push a synthetic sine wave straight into its ring buffer.
 """
 
 import threading
+import time
 
 import numpy as np
 import pytest
@@ -72,7 +73,7 @@ def test_ipc_round_trip():
 
 # ---- status (used by `scatch monitor`) ------------------------------------
 
-def test_status_reports_fill_peaks_and_waveform():
+def test_status_reports_fill_peaks_and_activity():
     d = Daemon(2.0, RATE, 2, ipc.runtime_dir(), "flac", "unused")
     t = np.arange(RATE // 2) / RATE                     # half a second
     sine = (0.5 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
@@ -80,15 +81,25 @@ def test_status_reports_fill_peaks_and_waveform():
     d.buffer.write(frames)
     d.feed_envelope(frames)
 
-    st = d.status(width=40)
+    st = d.status(width=60)
     assert st["filled_s"] == 0.5 and st["capacity_s"] == 2.0
     assert st["peak"][0] == pytest.approx(0.5, abs=1e-3)
     assert st["peak"][1] == pytest.approx(0.125, abs=1e-3)
+    assert st["peak_window"] == pytest.approx(0.5, abs=1e-3)
     assert st["clip"] is False
-    wave = st["waveform"]
-    assert len(wave) == 40
-    # Buffer is 1/4 full: the left 3/4 (oldest) is silent, the right isn't.
-    assert max(wave[:29]) == 0 and min(wave[31:]) > 0.4
+    assert st["silent_s"] < 1
+    activity = st["activity"]
+    assert len(activity) == 60                          # one column per second
+    # Only the last half second has sound: everything before is silent.
+    assert max(activity[:-1]) == 0 and activity[-1] > 0.4
+
+
+def test_silence_is_timed(monkeypatch):
+    d = Daemon(1.0, RATE, 2, ipc.runtime_dir(), "flac", "unused")
+    d.feed_envelope(np.full((d.block, 2), 0.0005, dtype=np.float32))  # -66 dBFS
+    later = time.monotonic() + 7
+    monkeypatch.setattr(time, "monotonic", lambda: later)
+    assert d.status(10)["silent_s"] >= 7
 
 
 def test_envelope_keeps_partial_blocks():

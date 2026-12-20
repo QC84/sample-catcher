@@ -61,14 +61,20 @@ refuses, even with `--yes`.
 ## Live view: `scatch monitor`
 
 Opens a view of the running scatch in your terminal, refreshed 10 times a
-second by default (`scatch monitor --fps 30` for smoother, 1 to 30):
+second by default (`scatch monitor --fps 30` for smoother, 1 to 30).
 
-- a waveform of the whole buffer (oldest on the left, newest on the right),
-  so you see what `scatch save` would keep right now
-- left/right level meters in dBFS, and a red **CLIP** flag for 2 s after any
-  sample reaches full scale
-- buffer fill, RAM used, source, format, folder, number of saves and the
-  last saved file
+It is a sanity check, so you don't miss a sample because nothing was
+actually coming in, or the level was far too low:
+
+- **● RECORDING**, or a red **⚠ SILENT for 12s** once nothing above −60 dBFS
+  has come in for more than 5 s
+- a gain verdict on the loudest peak of the last 10 s: **Level OK**,
+  **Too quiet** (below −30 dBFS) or **CLIPPING** (0 dBFS reached)
+- left/right level meters in dBFS, with a red **CLIP** flag for 2 s after a clip
+- buffer fill as a bar and `45/3600s (1%)`
+- a one-line activity graph of the last 60 s
+- source, format, RAM, folder, number of saves and the last saved file
+- the thresholds above, so you always know what the warnings mean
 
 Ctrl+C closes the view only; capture keeps running. You can open and close
 it as often as you like. While a save is being encoded, the view pauses for
@@ -99,7 +105,7 @@ Two caveats:
 scatch start ──spawns──► daemon: parec → ring buffer (last N seconds, in RAM)
 scatch save  ──socket──► daemon copies the buffer, writes a temp file
              ◄─reply───  then scatch opens the save dialog and moves the file
-scatch monitor ─socket─► daemon replies with levels + waveform, --fps times/second
+scatch monitor ─socket─► daemon replies with levels + activity, --fps times/second
 scatch stop  ──socket──► daemon exits
 ```
 
