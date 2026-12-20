@@ -253,7 +253,8 @@ def cmd_save(args: argparse.Namespace) -> int:
 # ---- monitor -------------------------------------------------------------
 
 def cmd_monitor(args: argparse.Namespace) -> int:
-    from .monitor import MAX_FPS, MIN_FPS, run  # here, so other commands don't load rich
+    # Imported here, not at the top, so other commands don't load rich.
+    from .monitor import MAX_FPS, MIN_FPS, run
     if not MIN_FPS <= args.fps <= MAX_FPS:
         print(f"--fps must be between {MIN_FPS} and {MAX_FPS} (got {args.fps}).")
         return 2
