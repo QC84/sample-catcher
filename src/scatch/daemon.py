@@ -26,7 +26,10 @@ Waveform data for `scatch monitor`:
 
 Threads in this process:
     - capture thread: reads parec's output, writes into the RingBuffer
-    - main thread:    accepts socket connections and handles commands
+    - main thread:    accepts socket connections
+    - one short-lived thread per connection, which answers it. So a save
+      that takes a minute to encode doesn't stop `status`, `ping` or `stop`
+      from being answered meanwhile.
 """
 
 import argparse
@@ -52,6 +55,7 @@ NODE_NAME = "scatch"  # the name qpwgraph shows
 BLOCKS_PER_SECOND = 40  # envelope resolution: one peak per 25 ms,
                         # enough new data for `scatch monitor --fps 30`
 CLIP_HOLD_S = 2.0       # keep the CLIP flag lit this long after a clip
+CLIENT_TIMEOUT_S = 5.0  # a client must send its request within this time
 
 # Sanity-check thresholds for `scatch monitor`. They are sent with every
 # status reply, so the monitor displays exactly what is being applied.
@@ -108,6 +112,9 @@ class Daemon:
         self.last_signal = time.monotonic()  # ...of the last non-silent block
         self.saves = 0
         self.last_file: str | None = None
+        # One save at a time: each one holds a full copy of the buffer in
+        # RAM, and the RAM limit at start only allows for one copy.
+        self._save_lock = threading.Lock()
 
     # ---- capture -------------------------------------------------------
 
@@ -201,6 +208,16 @@ class Daemon:
         }
 
     def snapshot_to_temp(self) -> dict:
+        # acquire(blocking=False) returns False at once if a save holds the
+        # lock, instead of waiting (and stacking up copies of the buffer).
+        if not self._save_lock.acquire(blocking=False):
+            return {"ok": False, "error": "another save is still in progress"}
+        try:
+            return self._snapshot_to_temp()
+        finally:
+            self._save_lock.release()
+
+    def _snapshot_to_temp(self) -> dict:
         # 1) Freeze: copy the buffer right now, before anything slow happens.
         audio = self.buffer.snapshot()
         if len(audio) == 0:
@@ -227,7 +244,10 @@ class Daemon:
 
     def serve(self) -> None:
         path = ipc.socket_path()
-        path.unlink(missing_ok=True)  # stale socket from a crashed run
+        # A socket file left by a crashed run would make bind() fail. Deleting
+        # it is safe: main() holds the single-instance lock, so no other
+        # daemon can be using it.
+        path.unlink(missing_ok=True)
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(str(path))
         os.chmod(path, 0o600)         # only you may talk to your daemon
@@ -235,22 +255,52 @@ class Daemon:
         # Wake up every second so we notice `running = False` and exit.
         server.settimeout(1.0)
         log(f"listening on {path}")
+        workers: list[threading.Thread] = []
         try:
             while self.running:
                 try:
                     conn, _ = server.accept()
                 except TimeoutError:  # accept() timed out after 1 s
                     continue
-                with conn:
-                    try:
-                        reply = self.handle(ipc.recv_line(conn))
-                    except Exception as exc:  # noqa: BLE001 -- on purpose: report any error to the client, never crash
-                        reply = {"ok": False, "error": str(exc)}
-                    ipc.send_line(conn, reply)
+                # Answer in a separate thread, so the next client is accepted
+                # right away even if this one asked for a long save.
+                worker = threading.Thread(target=self.serve_one, args=(conn,))
+                worker.start()
+                workers = [w for w in workers if w.is_alive()] + [worker]
         finally:
             server.close()
             path.unlink(missing_ok=True)
+            # Let a save in progress finish, so its file is complete and its
+            # client gets an answer, before the process exits.
+            for worker in workers:
+                worker.join()
             log("stopped")
+
+    def serve_one(self, conn: socket.socket) -> None:
+        """Answer one client. Never lets an error escape: the daemon must not die
+        because of a client."""
+        with conn:
+            # Without a timeout, a client that connects and never sends
+            # anything would keep this thread waiting forever.
+            conn.settimeout(CLIENT_TIMEOUT_S)
+            try:
+                msg = ipc.recv_line(conn)
+            except (OSError, ValueError) as exc:  # hung up, too slow, or not JSON
+                log(f"ignored a bad request: {exc!r}")
+                return
+            try:
+                reply = self.handle(msg)
+            except Exception as exc:  # noqa: BLE001 -- on purpose: report any error to the client, never crash
+                reply = {"ok": False, "error": str(exc)}
+            try:
+                ipc.send_line(conn, reply)
+            except OSError as exc:
+                # The client gave up before we answered (its timeout, Ctrl+C...).
+                # Writing to a closed connection raises BrokenPipeError; before,
+                # that error escaped and killed the daemon with its buffer.
+                log(f"client left before the reply: {exc!r}")
+                if reply.get("path"):  # a snapshot nobody will pick up
+                    Path(reply["path"]).unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -262,6 +312,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--format", choices=["flac", "wav"], default="flac")
     p.add_argument("--source", default="@DEFAULT_MONITOR@")
     a = p.parse_args(argv)
+
+    # Single instance: keep the lock until this process exits (the kernel
+    # then releases it). Taken before anything else, so a second daemon
+    # leaves without touching the first one's socket or parec.
+    lock_fd = ipc.acquire_lock()
+    if lock_fd is None:
+        log("another scatch daemon is already running; exiting")
+        sys.exit(1)
 
     d = Daemon(a.seconds, a.rate, a.channels, a.dir, a.format, a.source)
     # Ctrl+C (foreground mode) or `kill` both lead to a clean shutdown.

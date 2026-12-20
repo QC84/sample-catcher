@@ -80,8 +80,7 @@ actually coming in, or the level was far too low:
 
 It takes over the terminal like `htop` does, and your previous output comes
 back when you close it. `q` or Ctrl+C closes the view only; capture keeps running. You can open and close
-it as often as you like. While a save is being encoded, the view pauses for
-a moment.
+it as often as you like. It keeps updating while a save is being encoded.
 
 ## Choosing what to record (qpwgraph)
 
@@ -109,8 +108,12 @@ scatch start ──spawns──► daemon: parec → ring buffer (last N seconds
 scatch save  ──socket──► daemon copies the buffer, writes a temp file
              ◄─reply───  then scatch opens the save dialog and moves the file
 scatch monitor ─socket─► daemon replies with levels + fill, --fps times/second
-scatch stop  ──socket──► daemon exits
+scatch stop  ──socket──► daemon finishes any save in progress, then exits
 ```
+
+Only one daemon can run at a time: it holds a lock on
+`$XDG_RUNTIME_DIR/scatch/scatch.lock` for as long as it lives, and the
+system releases that lock automatically when it exits, even after a crash.
 
 The code in `src/scatch/` is commented for learning; start with `__init__.py`.
 
