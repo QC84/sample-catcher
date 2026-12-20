@@ -12,7 +12,7 @@ Works on Debian 13 with PipeWire (the default), under both X11 and Wayland.
 # System tools: parec (records audio), zenity (save dialog),
 # notify-send (notifications), pipx (installs Python apps cleanly)
 sudo apt install pulseaudio-utils zenity libnotify-bin pipx
-# On KDE you can use kdialog instead of zenity: sudo apt install kdialog
+# On KDE, scatch uses kdialog instead (usually preinstalled): sudo apt install kdialog
 
 # Install scatch itself from a clone of this repo
 git clone https://github.com/QC84/sample-catcher.git
