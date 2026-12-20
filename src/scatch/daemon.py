@@ -1,0 +1,175 @@
+"""The background process: capture loopback audio forever, answer socket commands.
+
+Where does "loopback" audio come from?
+    On Debian 13 the sound server is PipeWire, which also speaks the
+    PulseAudio protocol (package pipewire-pulse). Every output device
+    ("sink") has a matching "monitor" source that carries exactly what is
+    being played. `@DEFAULT_MONITOR@` is a special name meaning "the monitor
+    of whatever output is currently the default".
+
+    We run `parec` (from pulseaudio-utils) to record that monitor and send
+    raw samples to our stdin pipe. This is simpler and more reliable than
+    asking PortAudio to find a monitor device, and works the same under
+    X11 and Wayland, since audio has nothing to do with the display server.
+
+Threads in this process:
+    - capture thread: reads parec's output, writes into the RingBuffer
+    - main thread:    accepts socket connections and handles commands
+"""
+
+import argparse
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from . import ipc
+from .ringbuffer import RingBuffer
+
+BYTES_PER_SAMPLE = 4  # we ask parec for 32-bit floats ("float32le")
+CHUNK_FRAMES = 1024   # frames read per loop: ~21 ms at 48 kHz
+
+
+def log(message: str) -> None:
+    # stdout is redirected to a log file by `scatch start`, see cli.py.
+    print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
+
+
+class Daemon:
+    def __init__(self, seconds: float, rate: int, channels: int,
+                 out_dir: Path, fmt: str, source: str):
+        self.rate = rate
+        self.channels = channels
+        self.out_dir = out_dir
+        self.fmt = fmt
+        self.source = source
+        self.buffer = RingBuffer(int(seconds * rate), channels)
+        self.running = True
+        self.parec: subprocess.Popen | None = None
+
+    # ---- capture -------------------------------------------------------
+
+    def start_capture(self) -> None:
+        cmd = [
+            "parec",
+            f"--device={self.source}",
+            "--format=float32le",
+            f"--rate={self.rate}",
+            f"--channels={self.channels}",
+            "--raw",                  # no file header, just samples
+            "--latency-msec=50",
+        ]
+        log("running: " + " ".join(cmd))
+        self.parec = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+        threading.Thread(target=self._capture_loop, daemon=True).start()
+
+    def _capture_loop(self) -> None:
+        bytes_per_frame = self.channels * BYTES_PER_SAMPLE
+        stream = self.parec.stdout
+        leftover = b""
+        while self.running:
+            data = stream.read1(CHUNK_FRAMES * bytes_per_frame)
+            if not data:  # parec exited (e.g. sound server restarted)
+                log("parec stopped producing audio; shutting down")
+                self.shutdown()
+                return
+            data = leftover + data
+            # A read may end mid-frame; keep the partial frame for next time.
+            usable = len(data) - len(data) % bytes_per_frame
+            leftover = data[usable:]
+            # frombuffer reinterprets the bytes as floats without copying;
+            # reshape turns the flat L R L R ... list into rows of [L, R].
+            frames = np.frombuffer(data[:usable], dtype=np.float32)
+            self.buffer.write(frames.reshape(-1, self.channels))
+
+    # ---- commands ------------------------------------------------------
+
+    def handle(self, msg: dict) -> dict:
+        cmd = msg.get("cmd")
+        if cmd == "ping":
+            return {"ok": True}
+        if cmd == "save":
+            return self.snapshot_to_temp()
+        if cmd == "stop":
+            self.shutdown()
+            return {"ok": True}
+        return {"ok": False, "error": f"unknown command {cmd!r}"}
+
+    def snapshot_to_temp(self) -> dict:
+        # 1) Freeze: copy the buffer right now, before anything slow happens.
+        audio = self.buffer.snapshot()
+        if len(audio) == 0:
+            return {"ok": False, "error": "buffer is empty"}
+        # 2) Encode to a temp file in the RAM-backed runtime dir. The client
+        #    moves it to its final place once the user has picked a name.
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        tmp = ipc.runtime_dir() / f"scatch-{stamp}.{self.fmt}"
+        # 24-bit PCM: more headroom than CD's 16-bit, readable by every DAW.
+        sf.write(tmp, audio, self.rate, format=self.fmt.upper(), subtype="PCM_24")
+        log(f"snapshot: {len(audio) / self.rate:.1f}s -> {tmp}")
+        return {"ok": True, "path": str(tmp), "dir": str(self.out_dir),
+                "format": self.fmt, "stamp": stamp}
+
+    def shutdown(self) -> None:
+        self.running = False
+        if self.parec and self.parec.poll() is None:
+            self.parec.terminate()
+
+    # ---- socket server -------------------------------------------------
+
+    def serve(self) -> None:
+        path = ipc.socket_path()
+        path.unlink(missing_ok=True)  # stale socket from a crashed run
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(path))
+        os.chmod(path, 0o600)         # only you may talk to your daemon
+        server.listen()
+        # Wake up every second so we notice `running = False` and exit.
+        server.settimeout(1.0)
+        log(f"listening on {path}")
+        try:
+            while self.running:
+                try:
+                    conn, _ = server.accept()
+                except socket.timeout:
+                    continue
+                with conn:
+                    try:
+                        reply = self.handle(ipc.recv_line(conn))
+                    except Exception as exc:  # report errors, never crash
+                        reply = {"ok": False, "error": str(exc)}
+                    ipc.send_line(conn, reply)
+        finally:
+            server.close()
+            path.unlink(missing_ok=True)
+            log("stopped")
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="scatch-daemon")
+    p.add_argument("--seconds", type=float, required=True)
+    p.add_argument("--rate", type=int, default=48000)
+    p.add_argument("--channels", type=int, default=2)
+    p.add_argument("--dir", type=Path, required=True)
+    p.add_argument("--format", choices=["flac", "wav"], default="flac")
+    p.add_argument("--source", default="@DEFAULT_MONITOR@")
+    a = p.parse_args(argv)
+
+    d = Daemon(a.seconds, a.rate, a.channels, a.dir, a.format, a.source)
+    # Ctrl+C (foreground mode) or `kill` both lead to a clean shutdown.
+    signal.signal(signal.SIGTERM, lambda *_: d.shutdown())
+    signal.signal(signal.SIGINT, lambda *_: d.shutdown())
+    d.start_capture()
+    d.serve()
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()
