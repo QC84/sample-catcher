@@ -75,7 +75,8 @@ actually coming in, or the level was far too low:
 - source, format, RAM, folder, number of saves and the last saved file
 - the thresholds above, so you always know what the warnings mean
 
-Ctrl+C closes the view only; capture keeps running. You can open and close
+It takes over the terminal like `htop` does, and your previous output comes
+back when you close it. `q` or Ctrl+C closes the view only; capture keeps running. You can open and close
 it as often as you like. While a save is being encoded, the view pauses for
 a moment.
 

@@ -2,7 +2,7 @@
 
     scatch start --buffer 2m --dir ~/Samples --format flac
     scatch save      # keep what you just heard
-    scatch monitor   # live view; Ctrl+C closes it, capture continues
+    scatch monitor   # live view; q or Ctrl+C closes it, capture continues
     scatch stop
 """
 
@@ -302,7 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=cmd_start)
 
     sub.add_parser("save", help="save the buffer (opens a file picker)").set_defaults(func=cmd_save)
-    m = sub.add_parser("monitor", help="live view of the buffer and levels (Ctrl+C closes it)")
+    m = sub.add_parser("monitor", help="live view of the buffer and levels (q or Ctrl+C closes it)")
     m.add_argument("--fps", type=int, default=10,
                    help="refreshes per second, 1 to 30 (default 10)")
     m.set_defaults(func=cmd_monitor)

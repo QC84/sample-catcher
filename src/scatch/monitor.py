@@ -2,14 +2,21 @@
 
 It asks the daemon for its `status` 10 times a second (`--fps` to change)
 over the same socket as `scatch save`, and redraws. It only reads, so
-closing it (Ctrl+C) leaves capture running.
+closing it (q or Ctrl+C) leaves capture running.
 
 Drawing uses `rich`: `Live` repaints a block of the terminal in place,
 `Text` is a string where each piece can have its own colour.
 """
 
 import math
+import os
+import select
+import signal
+import sys
+import termios
 import time
+import tty
+from contextlib import contextmanager
 from pathlib import Path
 
 from rich.console import Console, Group
@@ -107,13 +114,60 @@ def render(st: dict, width: int) -> Panel:
         thresholds_line(st["thresholds"]),
     ]
     return Panel(Group(*lines), title="scatch monitor",
-                 subtitle="Ctrl+C closes this view, capture keeps running")
+                 subtitle="q or Ctrl+C closes this view, capture keeps running")
+
+
+def raise_interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+@contextmanager
+def keyboard_cbreak():
+    """Stop typed keys from being printed over the view; restore on exit.
+
+    A terminal normally *echoes* what you type and buffers it until Enter
+    ("canonical mode"). Both make keys appear on top of the live view.
+    `tty.setcbreak` turns echo and line buffering off, but keeps Ctrl+C
+    working. `termios` saves and restores the exact previous settings.
+    """
+    if not sys.stdin.isatty():  # e.g. piped input: nothing to protect
+        yield None
+        return
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        yield fd
+    finally:
+        # TCSAFLUSH also throws away keys typed meanwhile, so they don't
+        # spill into your shell prompt after quitting.
+        termios.tcsetattr(fd, termios.TCSAFLUSH, saved)
+
+
+def wait_for_q(fd: int | None, seconds: float) -> bool:
+    """Wait up to `seconds`; return True if "q" was pressed meanwhile.
+
+    `select` sleeps until stdin has a key to read or the time is up, so
+    this is also the pause between frames.
+    """
+    if fd is None:
+        time.sleep(seconds)
+        return False
+    ready, _, _ = select.select([fd], [], [], seconds)
+    return bool(ready) and os.read(fd, 32).lower().startswith(b"q")
 
 
 def run(fps: int = DEFAULT_FPS) -> int:
     console = Console()
+    # `kill` (SIGTERM) normally ends Python without cleanup; turning it into
+    # KeyboardInterrupt makes it exit through the same tidy path as Ctrl+C.
+    signal.signal(signal.SIGTERM, raise_interrupt)
     try:
-        with Live(console=console, auto_refresh=False) as live:
+        # screen=True draws in the terminal's "alternate screen" (like less
+        # or htop) with the cursor hidden; on exit your previous terminal
+        # content comes back untouched.
+        with keyboard_cbreak() as fd, \
+                Live(console=console, screen=True, auto_refresh=False) as live:
             next_frame = time.monotonic()
             while True:
                 # Panel border + padding take 4 columns.
@@ -125,11 +179,12 @@ def run(fps: int = DEFAULT_FPS) -> int:
                     console.print("scatch is not running.")
                     return 1
                 live.update(render(st, width), refresh=True)
-                # Sleep until the next frame is due, minus the time spent
+                # Wait until the next frame is due, minus the time spent
                 # asking and drawing, so the rate stays at `fps`.
                 # After a stall (e.g. while a save is encoding), don't rush
                 # to catch up: restart the schedule from now.
                 next_frame = max(next_frame + 1 / fps, time.monotonic())
-                time.sleep(max(0.0, next_frame - time.monotonic()))
+                if wait_for_q(fd, max(0.0, next_frame - time.monotonic())):
+                    return 0
     except KeyboardInterrupt:
         return 0

@@ -56,3 +56,15 @@ def test_fps_out_of_range(capsys):
     assert cli.main(["monitor", "--fps", "0"]) == 2
     assert cli.main(["monitor", "--fps", "31"]) == 2
     assert "--fps must be between 1 and 30" in capsys.readouterr().out
+
+
+def test_wait_for_q():
+    import os
+    read_end, write_end = os.pipe()        # a fake keyboard
+    assert monitor.wait_for_q(read_end, 0.01) is False   # nothing typed
+    os.write(write_end, b"x")
+    assert monitor.wait_for_q(read_end, 0.01) is False   # other keys ignored
+    os.write(write_end, b"q")
+    assert monitor.wait_for_q(read_end, 0.01) is True
+    os.close(read_end)
+    os.close(write_end)
