@@ -127,8 +127,10 @@ def test_saved_updates_count():
 def start_server(d: Daemon) -> threading.Thread:
     server = threading.Thread(target=d.serve, daemon=True)
     server.start()
+    # Wait until it really answers. The socket *file* appears at bind(),
+    # slightly before listen(): connecting in between is refused.
     for _ in range(50):
-        if ipc.socket_path().exists():
+        if ipc.daemon_running():
             break
         time.sleep(0.05)
     return server
