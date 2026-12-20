@@ -41,6 +41,9 @@ def build_command(tool: str, default_path: Path, extension: str) -> list[str]:
     ]
 
 
+AUDIO_EXTENSIONS = {".flac", ".wav"}  # the formats scatch can save
+
+
 class PickerError(RuntimeError):
     """No dialog could be shown. Different from the user pressing Cancel:
     the caller must keep the sample rather than throw it away."""
@@ -79,10 +82,15 @@ def ask_save_path(default_path: Path, extension: str) -> Path | None:
         raise PickerError(f"{tool} failed (exit code {result.returncode}): {detail[0]}")
 
     path = Path(chosen)
-    # If the user typed "kick" we still want "kick.flac".
+    # If the user typed "kick" we still want "kick.flac". If they typed the
+    # other format's extension ("kick.wav" while recording flac), fix it
+    # rather than make "kick.wav.flac": the file *is* flac.
     if path.suffix.lower() != f".{extension}":
-        path = path.with_name(path.name + f".{extension}")
-        # The dialog's "overwrite?" check only saw "kick", not "kick.flac":
+        if path.suffix.lower() in AUDIO_EXTENSIONS:
+            path = path.with_suffix(f".{extension}")
+        else:
+            path = path.with_name(path.name + f".{extension}")
+        # The dialog's "overwrite?" check only saw what was typed, not the final name:
         # never replace an existing file the user wasn't warned about.
         path = free_path(path)
     return path

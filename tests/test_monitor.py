@@ -98,3 +98,7 @@ def draw_perf(perf: str) -> str:
     out = io.StringIO()
     Console(file=out, width=100).print(monitor.render(STATUS, 96, perf))
     return out.getvalue()
+
+
+def test_meter_colour_thresholds_are_shown():
+    assert "Meters: yellow from -12 dBFS, red from -3 dBFS" in draw()

@@ -260,3 +260,24 @@ def test_old_partials_are_cleaned_at_start():
     assert not old.exists()
     assert fresh.exists()       # may belong to a dialog open right now
     assert sample.exists()      # real samples are never touched
+
+
+# ---- RAM at save time, copy duration --------------------------------------
+
+def test_save_refused_when_ram_is_short(monkeypatch):
+    d = make_daemon("flac")
+    monkeypatch.setattr(daemon, "available_ram", lambda: 50 * 1024**2)   # 50 MB
+    reply = d.snapshot_to_temp()
+    assert reply["ok"] is False
+    assert "not enough free RAM" in reply["error"]
+    assert list(d.out_dir.glob(daemon.PARTIAL_GLOB)) == []
+
+
+def test_save_goes_ahead_when_ram_is_unknown(monkeypatch):
+    monkeypatch.setattr(daemon, "available_ram", lambda: None)
+    assert make_daemon("flac").snapshot_to_temp()["ok"]
+
+
+def test_copy_duration_is_logged(capsys):
+    make_daemon("flac").snapshot_to_temp()
+    assert "froze 0.5s of audio in" in capsys.readouterr().out

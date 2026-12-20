@@ -28,6 +28,7 @@ from . import ipc
 
 MIN_FPS, MAX_FPS = 1, 30   # above 30, terminals flicker and CPU use climbs
 FLOOR_DB = -60.0             # quieter than this is drawn as silence
+YELLOW_DB, RED_DB = -12.0, -3.0   # meter colours: green below, yellow, then red
 
 
 def to_db(peak: float) -> float:
@@ -39,7 +40,7 @@ def meter(label: str, peak: float, width: int) -> Text:
     db = to_db(peak)
     filled = round((1 - db / FLOOR_DB) * width)
     # Colour by loudness: green is comfortable, red is near clipping.
-    colour = "green" if db < -12 else "yellow" if db < -3 else "red"
+    colour = "green" if db < YELLOW_DB else "yellow" if db < RED_DB else "red"
     text = Text(f"{label} ")
     text.append("█" * filled, style=colour)
     text.append("·" * (width - filled), style="grey37")
@@ -84,7 +85,8 @@ def verdict(st: dict) -> Text:
 def thresholds_line(th: dict) -> Text:
     return Text(f"Silent: < {th['silence_dbfs']:g} dBFS for {th['silence_after_s']} s · "
                 f"Too quiet: peak < {th['quiet_dbfs']:g} dBFS over {th['window_s']} s · "
-                f"Clipping: ≥ 0 dBFS", style="grey50")
+                f"Clipping: ≥ 0 dBFS\n"
+                f"Meters: yellow from {YELLOW_DB:g} dBFS, red from {RED_DB:g} dBFS", style="grey50")
 
 
 class CpuMeter:
