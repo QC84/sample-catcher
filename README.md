@@ -40,7 +40,7 @@ scatch stop
 | `--buffer` | required | How much audio to keep: `45s`, `2m`, `1m30s`, `1h` |
 | `--dir` | required | Folder the save dialog opens in. If it doesn't exist, `scatch start` says so before asking to continue, then creates it |
 | `--format` | required | `flac` (lossless, about half the size) or `wav` |
-| `--rate` | `48000` | Sample rate in Hz |
+| `--rate` | `48000` | Sample rate in Hz, 8000 to 192000 |
 | `--source` | `@DEFAULT_MONITOR@` | What to record. The default is "what you hear on your default output" |
 | `-y`, `--yes` | off | Don't ask to confirm the memory use (for scripts) |
 | `--foreground` | off | Run in the terminal (Ctrl+C to stop), useful for debugging |

@@ -60,6 +60,7 @@ def human(n: float) -> str:
 
 
 MIN_BUFFER_S = 1.0     # shorter than this can't hold anything useful
+MIN_RATE, MAX_RATE = 8000, 192000  # Hz: telephone quality to high-end studio
 MAX_RAM_SHARE = 0.5    # the buffer may use at most half of available RAM,
                        # because saving briefly needs a second copy of it
 
@@ -178,6 +179,10 @@ def cmd_start(args: argparse.Namespace) -> int:
     if args.buffer < MIN_BUFFER_S:
         print(f"--buffer must be at least {MIN_BUFFER_S:g}s.")
         return 2
+    if not MIN_RATE <= args.rate <= MAX_RATE:
+        # 0 or a tiny rate used to kill the capture thread silently.
+        print(f"--rate must be between {MIN_RATE} and {MAX_RATE} Hz (got {args.rate}).")
+        return 2
 
     # The lock, not a ping: a daemon busy encoding a save may not answer a
     # ping in time, and we must never start a second one next to it.
@@ -200,9 +205,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(f"Can't create {out_dir}: {exc.strerror or exc}")
         return 1
 
-    # We start the daemon as a separate Python process running daemon.py.
-    daemon_cmd = [
-        sys.executable, "-m", "scatch.daemon",
+    daemon_args = [
         "--seconds", str(args.buffer),
         "--rate", str(args.rate),
         "--dir", str(out_dir),
@@ -210,20 +213,31 @@ def cmd_start(args: argparse.Namespace) -> int:
         "--source", args.source,
     ]
     if args.foreground:
-        # Stay attached to this terminal; Ctrl+C stops it. Handy for debugging.
-        return subprocess.call(daemon_cmd)
+        # Run the daemon right here, in this process, attached to the
+        # terminal. Ctrl+C then goes to the daemon's own handler, which shuts
+        # down cleanly. (It used to run as a child process, which Python's
+        # subprocess module killed with SIGKILL on Ctrl+C: no cleanup.)
+        from . import daemon
+        try:
+            daemon.main(daemon_args)
+        except SystemExit as exc:  # daemon.main() ends with sys.exit(code)
+            return exc.code or 0
+        return 0
 
+    # Otherwise, start the daemon as a separate Python process running daemon.py.
+    daemon_cmd = [sys.executable, "-m", "scatch.daemon", *daemon_args]
     log_path = ipc.runtime_dir() / "daemon.log"
     with open(log_path, "w") as log:
         # start_new_session=True detaches the daemon from this terminal, so it
         # keeps running after you close it.
-        daemon = subprocess.Popen(daemon_cmd, stdout=log, stderr=subprocess.STDOUT,
-                                  stdin=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen(daemon_cmd, stdout=log, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
 
-    # Wait up to 5 s for the daemon to open its socket.
-    for _ in range(50):
+    # Wait up to 10 s for the daemon to open its socket. It first waits up
+    # to 3 s for parec's first audio, to be sure capture really works.
+    for _ in range(100):
         time.sleep(0.1)
-        if daemon.poll() is not None:
+        if proc.poll() is not None:
             # It exited: don't let another daemon's reply pass for success
             # (e.g. two `scatch start` at once: the second one exits).
             break
@@ -395,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
                         "(created after you confirm, if missing)")
     s.add_argument("--format", choices=["flac", "wav"],
                    help="REQUIRED. flac (lossless, about half the size) or wav")
-    s.add_argument("--rate", type=int, default=48000, help="sample rate in Hz (default 48000)")
+    s.add_argument("--rate", type=int, default=48000, help="sample rate in Hz, 8000 to 192000 (default 48000)")
     s.add_argument("--source", default=DEFAULT_SOURCE,
                    help="PulseAudio/PipeWire source to record (default: monitor of the default output)")
     s.add_argument("-y", "--yes", action="store_true",
