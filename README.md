@@ -31,6 +31,7 @@ environment for `scatch` and puts the command in `~/.local/bin`.
 scatch start --buffer 2m --dir ~/Samples --format flac   # these three are required
 # ...listen to music...
 scatch save    # keep what you just heard
+scatch monitor # live view (optional), see below
 scatch stop
 ```
 
@@ -57,6 +58,22 @@ RAM (so the copy made while saving still fits). Above that, `scatch start`
 refuses, even with `--yes`.
 
 
+## Live view: `scatch monitor`
+
+Opens a view of the running scatch in your terminal, refreshed 10 times a
+second:
+
+- a waveform of the whole buffer (oldest on the left, newest on the right),
+  so you see what `scatch save` would keep right now
+- left/right level meters in dBFS, and a red **CLIP** flag for 2 s after any
+  sample reaches full scale
+- buffer fill, RAM used, source, format, folder, number of saves and the
+  last saved file
+
+Ctrl+C closes the view only; capture keeps running. You can open and close
+it as often as you like. While a save is being encoded, the view pauses for
+a moment.
+
 ## Choosing what to record (qpwgraph)
 
 By default scatch records what you hear: the *monitor* of your default
@@ -82,6 +99,7 @@ Two caveats:
 scatch start ──spawns──► daemon: parec → ring buffer (last N seconds, in RAM)
 scatch save  ──socket──► daemon copies the buffer, writes a temp file
              ◄─reply───  then scatch opens the save dialog and moves the file
+scatch monitor ─socket─► daemon replies with levels + waveform, 10x/second
 scatch stop  ──socket──► daemon exits
 ```
 

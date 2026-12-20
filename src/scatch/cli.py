@@ -1,7 +1,8 @@
-"""The `scatch` command: start / save / stop.
+"""The `scatch` command: start / save / monitor / stop.
 
     scatch start --buffer 2m --dir ~/Samples --format flac
     scatch save      # keep what you just heard
+    scatch monitor   # live view; Ctrl+C closes it, capture continues
     scatch stop
 """
 
@@ -240,9 +241,23 @@ def cmd_save(args: argparse.Namespace) -> int:
     # Step 3: move the temp file into place (copies across filesystems).
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(tmp, target)
+    try:  # tell the daemon, for `scatch monitor`'s save count; not critical
+        ipc.request({"cmd": "saved", "path": str(target)}, timeout=2)
+    except (OSError, ConnectionError, ValueError):
+        pass
     notify(f"saved {target.name}")
     print(f"saved {target}")
     return 0
+
+
+# ---- monitor -------------------------------------------------------------
+
+def cmd_monitor(args: argparse.Namespace) -> int:
+    if not ipc.daemon_running():
+        print("scatch is not running: start it with `scatch start`.")
+        return 1
+    from .monitor import run  # imported here so other commands don't load rich
+    return run()
 
 
 # ---- stop ----------------------------------------------------------------
@@ -283,6 +298,8 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=cmd_start)
 
     sub.add_parser("save", help="save the buffer (opens a file picker)").set_defaults(func=cmd_save)
+    sub.add_parser("monitor", help="live view of the buffer and levels (Ctrl+C closes it)"
+                   ).set_defaults(func=cmd_monitor)
     sub.add_parser("stop", help="stop capturing").set_defaults(func=cmd_stop)
 
     args = p.parse_args(argv)

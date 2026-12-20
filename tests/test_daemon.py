@@ -68,3 +68,45 @@ def test_ipc_round_trip():
     server.join(timeout=5)
     assert not server.is_alive()
     assert not ipc.socket_path().exists()  # cleaned up on exit
+
+
+# ---- status (used by `scatch monitor`) ------------------------------------
+
+def test_status_reports_fill_peaks_and_waveform():
+    d = Daemon(2.0, RATE, 2, ipc.runtime_dir(), "flac", "unused")
+    t = np.arange(RATE // 2) / RATE                     # half a second
+    sine = (0.5 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    frames = np.column_stack([sine, 0.25 * sine])       # R quieter than L
+    d.buffer.write(frames)
+    d.feed_envelope(frames)
+
+    st = d.status(width=40)
+    assert st["filled_s"] == 0.5 and st["capacity_s"] == 2.0
+    assert st["peak"][0] == pytest.approx(0.5, abs=1e-3)
+    assert st["peak"][1] == pytest.approx(0.125, abs=1e-3)
+    assert st["clip"] is False
+    wave = st["waveform"]
+    assert len(wave) == 40
+    # Buffer is 1/4 full: the left 3/4 (oldest) is silent, the right isn't.
+    assert max(wave[:29]) == 0 and min(wave[31:]) > 0.4
+
+
+def test_envelope_keeps_partial_blocks():
+    d = Daemon(1.0, RATE, 2, ipc.runtime_dir(), "flac", "unused")
+    d.feed_envelope(np.full((d.block - 1, 2), 0.1, dtype=np.float32))
+    assert len(d.envelope) == 0                         # not a full block yet
+    d.feed_envelope(np.full((1, 2), 0.1, dtype=np.float32))
+    assert len(d.envelope) == 1
+
+
+def test_clip_flag():
+    d = Daemon(1.0, RATE, 2, ipc.runtime_dir(), "flac", "unused")
+    d.feed_envelope(np.full((d.block, 2), 1.2, dtype=np.float32))
+    assert d.status(10)["clip"] is True
+
+
+def test_saved_updates_count():
+    d = Daemon(1.0, RATE, 2, ipc.runtime_dir(), "flac", "unused")
+    d.handle({"cmd": "saved", "path": "/x/kick.flac"})
+    st = d.status(10)
+    assert st["saves"] == 1 and st["last_file"] == "/x/kick.flac"

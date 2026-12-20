@@ -52,6 +52,19 @@ class RingBuffer:
                 self._filled = True
             self._head = end % self._capacity
 
+    @property
+    def capacity(self) -> int:
+        return self._capacity
+
+    @property
+    def nbytes(self) -> int:
+        """RAM used by the samples (the array is allocated once, up front)."""
+        return self._data.nbytes
+
+    def __len__(self) -> int:
+        """Number of valid frames: grows until full, then stays at capacity."""
+        return self._capacity if self._filled else self._head
+
     def snapshot(self) -> np.ndarray:
         """Return a copy of the buffered audio in chronological order.
 

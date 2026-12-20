@@ -16,6 +16,13 @@ Where does "loopback" audio come from?
     asking PortAudio to find a monitor device, and works the same under
     X11 and Wayland, since audio has nothing to do with the display server.
 
+Waveform data for `scatch monitor`:
+    Copying a whole 1-hour buffer 10 times a second would be wasteful, so
+    the capture thread also keeps an "envelope": the loudest sample of
+    every 50 ms block, per channel, in a second, tiny ring buffer
+    (1 hour = 72,000 blocks x 2 channels = 0.6 MB). The `status` command
+    answers from that.
+
 Threads in this process:
     - capture thread: reads parec's output, writes into the RingBuffer
     - main thread:    accepts socket connections and handles commands
@@ -41,6 +48,8 @@ from .ringbuffer import RingBuffer
 BYTES_PER_SAMPLE = 4  # we ask parec for 32-bit floats ("float32le")
 CHUNK_FRAMES = 1024   # frames read per loop: ~21 ms at 48 kHz
 NODE_NAME = "scatch"  # the name qpwgraph shows
+BLOCKS_PER_SECOND = 20  # envelope resolution: one peak per 50 ms
+CLIP_HOLD_S = 2.0       # keep the CLIP flag lit this long after a clip
 
 
 def parec_cmd(source: str, rate: int, channels: int) -> list[str]:
@@ -77,6 +86,13 @@ class Daemon:
         self.buffer = RingBuffer(int(seconds * rate), channels)
         self.running = True
         self.parec: subprocess.Popen | None = None
+        # Envelope (see module docstring). `block` = frames per peak value.
+        self.block = rate // BLOCKS_PER_SECOND
+        self.envelope = RingBuffer(max(1, int(seconds * BLOCKS_PER_SECOND)), channels)
+        self._pending = np.zeros((0, channels), dtype=np.float32)
+        self.last_clip = float("-inf")   # time.monotonic() of the last clip
+        self.saves = 0
+        self.last_file: str | None = None
 
     # ---- capture -------------------------------------------------------
 
@@ -103,7 +119,22 @@ class Daemon:
             # frombuffer reinterprets the bytes as floats without copying;
             # reshape turns the flat L R L R ... list into rows of [L, R].
             frames = np.frombuffer(data[:usable], dtype=np.float32)
-            self.buffer.write(frames.reshape(-1, self.channels))
+            frames = frames.reshape(-1, self.channels)
+            self.buffer.write(frames)
+            self.feed_envelope(frames)
+
+    def feed_envelope(self, frames: np.ndarray) -> None:
+        """Store the peak of each complete 50 ms block; keep the remainder."""
+        pending = np.concatenate((self._pending, frames))
+        usable = len(pending) - len(pending) % self.block
+        if usable:
+            # (n_blocks, block, channels) -> loudest absolute value per block.
+            peaks = np.abs(pending[:usable]).reshape(-1, self.block, self.channels).max(axis=1)
+            self.envelope.write(peaks)
+            # Float audio can go above 1.0 (0 dBFS); a file can't: that's a clip.
+            if (peaks >= 1.0).any():
+                self.last_clip = time.monotonic()
+        self._pending = pending[usable:]
 
     # ---- commands ------------------------------------------------------
 
@@ -113,10 +144,45 @@ class Daemon:
             return {"ok": True}
         if cmd == "save":
             return self.snapshot_to_temp()
+        if cmd == "status":
+            return self.status(int(msg.get("width", 60)))
+        if cmd == "saved":  # sent by `scatch save` once the file is in place
+            self.saves += 1
+            self.last_file = msg.get("path")
+            return {"ok": True}
         if cmd == "stop":
             self.shutdown()
             return {"ok": True}
         return {"ok": False, "error": f"unknown command {cmd!r}"}
+
+    def status(self, width: int) -> dict:
+        """Everything `scatch monitor` draws, cheap enough to ask 10x/second."""
+        env = self.envelope.snapshot()                 # oldest -> newest
+        # Level meters: loudest sample of the last 2 blocks (~100 ms).
+        peak = env[-2:].max(axis=0) if len(env) else np.zeros(self.channels)
+        # Waveform: the whole buffer *capacity* split into `width` columns,
+        # so an unfilled buffer shows as empty space on the left.
+        width = max(1, min(width, 500))
+        padded = np.zeros(self.envelope.capacity, dtype=np.float32)
+        if len(env):
+            padded[-len(env):] = env.max(axis=1)       # louder of L and R
+        columns = [float(c.max()) if len(c) else 0.0
+                   for c in np.array_split(padded, width)]
+        return {
+            "ok": True,
+            "filled_s": len(self.buffer) / self.rate,
+            "capacity_s": self.buffer.capacity / self.rate,
+            "ram_bytes": self.buffer.nbytes,
+            "source": self.source,
+            "format": self.fmt,
+            "rate": self.rate,
+            "dir": str(self.out_dir),
+            "peak": [round(float(x), 5) for x in peak],
+            "clip": time.monotonic() - self.last_clip < CLIP_HOLD_S,
+            "waveform": [round(c, 4) for c in columns],
+            "saves": self.saves,
+            "last_file": self.last_file,
+        }
 
     def snapshot_to_temp(self) -> dict:
         # 1) Freeze: copy the buffer right now, before anything slow happens.
