@@ -179,7 +179,9 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(f"--buffer must be at least {MIN_BUFFER_S:g}s.")
         return 2
 
-    if ipc.daemon_running():
+    # The lock, not a ping: a daemon busy encoding a save may not answer a
+    # ping in time, and we must never start a second one next to it.
+    if ipc.daemon_alive():
         print("scatch is already running (use `scatch stop` first).")
         return 1
     if not shutil.which("parec"):
@@ -211,12 +213,16 @@ def cmd_start(args: argparse.Namespace) -> int:
     with open(log_path, "w") as log:
         # start_new_session=True detaches the daemon from this terminal, so it
         # keeps running after you close it.
-        subprocess.Popen(daemon_cmd, stdout=log, stderr=subprocess.STDOUT,
-                         stdin=subprocess.DEVNULL, start_new_session=True)
+        daemon = subprocess.Popen(daemon_cmd, stdout=log, stderr=subprocess.STDOUT,
+                                  stdin=subprocess.DEVNULL, start_new_session=True)
 
     # Wait up to 5 s for the daemon to open its socket.
     for _ in range(50):
         time.sleep(0.1)
+        if daemon.poll() is not None:
+            # It exited: don't let another daemon's reply pass for success
+            # (e.g. two `scatch start` at once: the second one exits).
+            break
         if ipc.daemon_running():
             print(f"scatch: keeping the last {args.buffer:g}s of audio; "
                   f"saving to {out_dir} as {args.format}.")
@@ -232,11 +238,19 @@ def cmd_save(args: argparse.Namespace) -> int:
     # Step 1: ask the daemon to freeze the buffer into a temp file. This
     # happens before the dialog opens, so time spent typing a name
     # doesn't change what gets saved.
+    # No timeout: encoding a long buffer can take a minute, and the daemon
+    # always answers (it no longer blocks on other clients).
+    print("Encoding the buffer...")
     try:
-        reply = ipc.request({"cmd": "save"})
-    except OSError:
+        reply = ipc.request({"cmd": "save"}, timeout=None)
+    except (FileNotFoundError, ConnectionRefusedError):
+        # No socket file, or a file nobody listens on.
         notify("not running: start it with `scatch start`")
         print("scatch is not running.")
+        return 1
+    except (OSError, ValueError) as exc:  # e.g. the daemon died mid-save
+        notify(f"save failed: {exc}")
+        print(f"save failed: {exc}")
         return 1
     if not reply.get("ok"):
         notify(f"save failed: {reply.get('error')}")
@@ -304,14 +318,27 @@ def cmd_monitor(args: argparse.Namespace) -> int:
 
 # ---- stop ----------------------------------------------------------------
 
+STOP_WAIT_S = 300  # a save in progress is finished first; 1 h of FLAC is slow
+
+
 def cmd_stop(args: argparse.Namespace) -> int:
     try:
         ipc.request({"cmd": "stop"})
     except OSError:
         print("scatch is not running.")
         return 1
-    print("scatch stopped.")
-    return 0
+    # The daemon replies first, then exits, after finishing any save in
+    # progress. Wait until it is really gone (its lock is released), so that
+    # `scatch stop && scatch start ...` can't find the old one still there.
+    for i in range(STOP_WAIT_S * 10):
+        if not ipc.daemon_alive():
+            print("scatch stopped.")
+            return 0
+        if i == 20:
+            print("Waiting for a save in progress to finish...")
+        time.sleep(0.1)
+    print(f"scatch is still shutting down, see {ipc.runtime_dir() / 'daemon.log'}")
+    return 1
 
 
 # ---- argument parsing ----------------------------------------------------

@@ -4,14 +4,16 @@ We build a Daemon but never call start_capture(), so `parec` never runs.
 Instead we push a synthetic sine wave straight into its ring buffer.
 """
 
+import socket
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
 import soundfile as sf
 
-from scatch import ipc
+from scatch import daemon, ipc
 from scatch.daemon import Daemon
 
 RATE = 48000
@@ -117,3 +119,104 @@ def test_saved_updates_count():
     d.handle({"cmd": "saved", "path": "/x/kick.flac"})
     st = d.status()
     assert st["saves"] == 1 and st["last_file"] == "/x/kick.flac"
+
+
+# ---- server robustness (a client must never be able to kill the daemon) ----
+
+def start_server(d: Daemon) -> threading.Thread:
+    server = threading.Thread(target=d.serve, daemon=True)
+    server.start()
+    for _ in range(50):
+        if ipc.socket_path().exists():
+            break
+        time.sleep(0.05)
+    return server
+
+
+def stop_server(d: Daemon, server: threading.Thread) -> None:
+    assert ipc.request({"cmd": "stop"}) == {"ok": True}
+    server.join(timeout=5)
+    assert not server.is_alive()
+
+
+def raw_send(message: bytes) -> socket.socket:
+    """Connect and send bytes, without waiting for the reply."""
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.connect(str(ipc.socket_path()))
+    conn.sendall(message)
+    return conn
+
+
+def test_client_hanging_up_early_does_not_kill_daemon(monkeypatch):
+    d = make_daemon("flac")
+    answered = threading.Event()
+
+    def slow_status():
+        time.sleep(0.3)        # like a long save: the client gives up first
+        answered.set()
+        return {"ok": True}
+    monkeypatch.setattr(d, "status", slow_status)
+    server = start_server(d)
+
+    raw_send(b'{"cmd": "status"}\n').close()   # ask, then hang up at once
+    assert answered.wait(2)
+    time.sleep(0.1)                            # the failed reply happens here
+    assert ipc.request({"cmd": "ping"}) == {"ok": True}   # still alive
+    stop_server(d, server)
+
+
+def test_ping_answered_during_a_long_save(monkeypatch):
+    d = make_daemon("flac")
+    release = threading.Event()
+    real_snapshot = d._snapshot_to_temp
+
+    def slow_snapshot():
+        release.wait(5)        # "encoding" until the test says so
+        return real_snapshot()
+    monkeypatch.setattr(d, "_snapshot_to_temp", slow_snapshot)
+    server = start_server(d)
+
+    saver = raw_send(b'{"cmd": "save"}\n')
+    time.sleep(0.1)
+    assert ipc.request({"cmd": "ping"}, timeout=1) == {"ok": True}
+    # A second save is refused while the first holds its copy of the buffer.
+    second = ipc.request({"cmd": "save"}, timeout=1)
+    assert second == {"ok": False, "error": "another save is still in progress"}
+
+    release.set()
+    saver.settimeout(5)
+    assert ipc.recv_line(saver)["ok"]
+    saver.close()
+    stop_server(d, server)
+
+
+def test_silent_client_does_not_block_others(monkeypatch):
+    monkeypatch.setattr(daemon, "CLIENT_TIMEOUT_S", 0.2)
+    d = make_daemon("flac")
+    server = start_server(d)
+    silent = raw_send(b"")                     # connects, never sends
+    assert ipc.request({"cmd": "ping"}, timeout=1) == {"ok": True}
+    stop_server(d, server)
+    silent.close()
+
+
+def test_snapshot_of_a_vanished_client_is_deleted(monkeypatch):
+    d = make_daemon("flac")
+    paths = []
+    real_snapshot = d._snapshot_to_temp
+
+    def slow_snapshot():
+        time.sleep(0.3)        # the client hangs up meanwhile
+        reply = real_snapshot()
+        paths.append(reply["path"])
+        return reply
+    monkeypatch.setattr(d, "_snapshot_to_temp", slow_snapshot)
+    server = start_server(d)
+
+    raw_send(b'{"cmd": "save"}\n').close()
+    for _ in range(40):                        # wait for the reply attempt
+        if paths and not Path(paths[0]).exists():
+            break
+        time.sleep(0.05)
+    assert paths and not Path(paths[0]).exists()  # no orphan .partial file
+    stop_server(d, server)
