@@ -253,11 +253,14 @@ def cmd_save(args: argparse.Namespace) -> int:
 # ---- monitor -------------------------------------------------------------
 
 def cmd_monitor(args: argparse.Namespace) -> int:
+    from .monitor import MAX_FPS, MIN_FPS, run  # here, so other commands don't load rich
+    if not MIN_FPS <= args.fps <= MAX_FPS:
+        print(f"--fps must be between {MIN_FPS} and {MAX_FPS} (got {args.fps}).")
+        return 2
     if not ipc.daemon_running():
         print("scatch is not running: start it with `scatch start`.")
         return 1
-    from .monitor import run  # imported here so other commands don't load rich
-    return run()
+    return run(args.fps)
 
 
 # ---- stop ----------------------------------------------------------------
@@ -298,8 +301,10 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=cmd_start)
 
     sub.add_parser("save", help="save the buffer (opens a file picker)").set_defaults(func=cmd_save)
-    sub.add_parser("monitor", help="live view of the buffer and levels (Ctrl+C closes it)"
-                   ).set_defaults(func=cmd_monitor)
+    m = sub.add_parser("monitor", help="live view of the buffer and levels (Ctrl+C closes it)")
+    m.add_argument("--fps", type=int, default=10,
+                   help="refreshes per second, 1 to 30 (default 10)")
+    m.set_defaults(func=cmd_monitor)
     sub.add_parser("stop", help="stop capturing").set_defaults(func=cmd_stop)
 
     args = p.parse_args(argv)

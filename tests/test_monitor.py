@@ -37,3 +37,10 @@ def test_render_shows_everything():
     for expected in ("75/120s (62%)", "46 MB", "CLIP", "-6.0 dBFS",
                      "default output", "Saves   2", "kick.flac"):
         assert expected in text
+
+
+def test_fps_out_of_range(capsys):
+    from scatch import cli
+    assert cli.main(["monitor", "--fps", "0"]) == 2
+    assert cli.main(["monitor", "--fps", "31"]) == 2
+    assert "--fps must be between 1 and 30" in capsys.readouterr().out

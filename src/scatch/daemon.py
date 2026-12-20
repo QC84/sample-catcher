@@ -19,8 +19,8 @@ Where does "loopback" audio come from?
 Waveform data for `scatch monitor`:
     Copying a whole 1-hour buffer 10 times a second would be wasteful, so
     the capture thread also keeps an "envelope": the loudest sample of
-    every 50 ms block, per channel, in a second, tiny ring buffer
-    (1 hour = 72,000 blocks x 2 channels = 0.6 MB). The `status` command
+    every 25 ms block, per channel, in a second, tiny ring buffer
+    (1 hour = 144,000 blocks x 2 channels = 1.2 MB). The `status` command
     answers from that.
 
 Threads in this process:
@@ -48,7 +48,8 @@ from .ringbuffer import RingBuffer
 BYTES_PER_SAMPLE = 4  # we ask parec for 32-bit floats ("float32le")
 CHUNK_FRAMES = 1024   # frames read per loop: ~21 ms at 48 kHz
 NODE_NAME = "scatch"  # the name qpwgraph shows
-BLOCKS_PER_SECOND = 20  # envelope resolution: one peak per 50 ms
+BLOCKS_PER_SECOND = 40  # envelope resolution: one peak per 25 ms,
+                        # enough new data for `scatch monitor --fps 30`
 CLIP_HOLD_S = 2.0       # keep the CLIP flag lit this long after a clip
 
 
@@ -124,7 +125,7 @@ class Daemon:
             self.feed_envelope(frames)
 
     def feed_envelope(self, frames: np.ndarray) -> None:
-        """Store the peak of each complete 50 ms block; keep the remainder."""
+        """Store the peak of each complete 25 ms block; keep the remainder."""
         pending = np.concatenate((self._pending, frames))
         usable = len(pending) - len(pending) % self.block
         if usable:
@@ -158,8 +159,9 @@ class Daemon:
     def status(self, width: int) -> dict:
         """Everything `scatch monitor` draws, cheap enough to ask 10x/second."""
         env = self.envelope.snapshot()                 # oldest -> newest
-        # Level meters: loudest sample of the last 2 blocks (~100 ms).
-        peak = env[-2:].max(axis=0) if len(env) else np.zeros(self.channels)
+        # Level meters: loudest sample of the last ~100 ms (4 blocks).
+        recent = env[-(BLOCKS_PER_SECOND // 10):]
+        peak = recent.max(axis=0) if len(env) else np.zeros(self.channels)
         # Waveform: the whole buffer *capacity* split into `width` columns,
         # so an unfilled buffer shows as empty space on the left.
         width = max(1, min(width, 500))

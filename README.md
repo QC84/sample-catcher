@@ -61,7 +61,7 @@ refuses, even with `--yes`.
 ## Live view: `scatch monitor`
 
 Opens a view of the running scatch in your terminal, refreshed 10 times a
-second:
+second by default (`scatch monitor --fps 30` for smoother, 1 to 30):
 
 - a waveform of the whole buffer (oldest on the left, newest on the right),
   so you see what `scatch save` would keep right now
@@ -99,7 +99,7 @@ Two caveats:
 scatch start ──spawns──► daemon: parec → ring buffer (last N seconds, in RAM)
 scatch save  ──socket──► daemon copies the buffer, writes a temp file
              ◄─reply───  then scatch opens the save dialog and moves the file
-scatch monitor ─socket─► daemon replies with levels + waveform, 10x/second
+scatch monitor ─socket─► daemon replies with levels + waveform, --fps times/second
 scatch stop  ──socket──► daemon exits
 ```
 

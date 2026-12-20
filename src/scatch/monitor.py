@@ -1,6 +1,6 @@
 """`scatch monitor`: a live view of the running daemon, in the terminal.
 
-It asks the daemon for its `status` 10 times a second over the same socket
+It asks the daemon for its `status` 10 times a second (`--fps` to change) over the same socket
 as `scatch save`, and redraws. It only reads, so closing it (Ctrl+C) leaves
 capture running.
 
@@ -19,7 +19,8 @@ from rich.text import Text
 
 from . import ipc
 
-FPS = 10
+DEFAULT_FPS = 10
+MIN_FPS, MAX_FPS = 1, 30   # above 30, terminals flicker and CPU use climbs
 FLOOR_DB = -60.0             # quieter than this is drawn as silence
 BARS = " ▁▂▃▄▅▆▇█"           # 9 heights, index 0 = silence
 
@@ -82,10 +83,11 @@ def render(st: dict, width: int) -> Panel:
                  subtitle="Ctrl+C closes this view, capture keeps running")
 
 
-def run() -> int:
+def run(fps: int = DEFAULT_FPS) -> int:
     console = Console()
     try:
         with Live(console=console, auto_refresh=False) as live:
+            next_frame = time.monotonic()
             while True:
                 # Panel border + padding take 4 columns.
                 width = max(30, console.width - 4)
@@ -96,6 +98,11 @@ def run() -> int:
                     console.print("scatch is not running.")
                     return 1
                 live.update(render(st, width), refresh=True)
-                time.sleep(1 / FPS)
+                # Sleep until the next frame is due, minus the time spent
+                # asking and drawing, so the rate stays at `fps`.
+                # After a stall (e.g. while a save is encoding), don't rush
+                # to catch up: restart the schedule from now.
+                next_frame = max(next_frame + 1 / fps, time.monotonic())
+                time.sleep(max(0.0, next_frame - time.monotonic()))
     except KeyboardInterrupt:
         return 0
