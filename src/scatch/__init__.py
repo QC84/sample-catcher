@@ -4,7 +4,7 @@ How the pieces fit together:
 
     scatch start  ──spawns──►  daemon (background process)
                                  │  runs `parec` to read the loopback ("monitor")
-                                 │  audio and keeps the most recent N seconds
+                                 │  audio (node "scatch" in qpwgraph), keeps the most recent N seconds
                                  │  in a ring buffer (ringbuffer.py)
                                  │
     scatch save   ──socket──►    │  copies the buffer instantly, writes a temp file

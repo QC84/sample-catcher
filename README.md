@@ -28,7 +28,7 @@ environment for `scatch` and puts the command in `~/.local/bin`.
 ## Use
 
 ```sh
-scatch start --buffer 2m --dir ~/Samples --format flac   # all three are required
+scatch start --buffer 2m --dir ~/Samples --format flac   # these three are required
 # ...listen to music...
 scatch save    # keep what you just heard
 scatch stop
@@ -40,7 +40,7 @@ scatch stop
 | `--dir` | required | Folder the save dialog opens in |
 | `--format` | required | `flac` (lossless, about half the size) or `wav` |
 | `--rate` | `48000` | Sample rate in Hz |
-| `--source` | `@DEFAULT_MONITOR@` | What to record. The default is "what's playing on your default output" |
+| `--source` | `@DEFAULT_MONITOR@` | What to record. The default is "what you hear on your default output" |
 | `-y`, `--yes` | off | Don't ask to confirm the memory use (for scripts) |
 | `--foreground` | off | Run in the terminal (Ctrl+C to stop), useful for debugging |
 
@@ -52,6 +52,29 @@ so 1 hour is about 1.3 GB. `scatch start` shows the exact amount and your
 available RAM, and asks before starting. Saving briefly needs twice that,
 because the buffer is copied so capture can continue.
 
+Limits: the buffer must be at least 1 s, and at most half your available
+RAM (so the copy made while saving still fits). Above that, `scatch start`
+refuses, even with `--yes`.
+
+
+## Choosing what to record (qpwgraph)
+
+By default scatch records what you hear: the *monitor* of your default
+output. `scatch start` prints which output that is before starting.
+
+In the PipeWire graph, scatch is a node called **scatch** with two input
+ports (left and right). Open qpwgraph (`sudo apt install qpwgraph`) to take
+full control: remove its link to your output, or drag in links from any app,
+output monitor or microphone. Several sources are mixed together.
+
+Two caveats:
+- The default output is picked once, when scatch starts. If you change it
+  later (say, speakers to Bluetooth headphones), scatch keeps recording the
+  old one: restart scatch, or rewire it in qpwgraph.
+- Links you draw by hand are lost when scatch restarts, because the node is
+  recreated. To keep them, save your wiring as a qpwgraph *patchbay*
+  (Patchbay > Save, then enable Patchbay > Activated): qpwgraph then
+  reconnects scatch whenever it reappears.
 
 ## How it works
 
@@ -71,11 +94,16 @@ Tags, a built-in hotkey, autostart at login.
 ## Run the tests
 
 ```sh
-python3 -m venv .venv && . .venv/bin/activate
-pip install -e .[dev]
-ruff check .   # lint
-pytest -v      # unit tests, no sound card needed
+make check     # lint (ruff) + unit tests (pytest), no sound card needed
 ```
 
-GitHub Actions runs the same two commands on every pull request
+The first run creates a `.venv` folder and installs scatch into it with its
+dev tools; later runs reuse it. `make clean` deletes it. Without make:
+
+```sh
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # once
+.venv/bin/ruff check . && .venv/bin/pytest -q                # each time
+```
+
+GitHub Actions runs the same two checks on every pull request
 (`.github/workflows/ci.yml`).

@@ -8,7 +8,11 @@ Where does "loopback" audio come from?
     of whatever output is currently the default".
 
     We run `parec` (from pulseaudio-utils) to record that monitor and send
-    raw samples to our stdin pipe. This is simpler and more reliable than
+    raw samples to our stdin pipe.
+
+    PipeWire turns parec's stream into a node in its graph. We name that
+    node "scatch" (`--property=node.name=scatch`) so it is easy to find in
+    qpwgraph, where you can add or remove links to record anything else. This is simpler and more reliable than
     asking PortAudio to find a monitor device, and works the same under
     X11 and Wayland, since audio has nothing to do with the display server.
 
@@ -19,6 +23,7 @@ Threads in this process:
 
 import argparse
 import os
+import shlex
 import signal
 import socket
 import subprocess
@@ -35,6 +40,25 @@ from .ringbuffer import RingBuffer
 
 BYTES_PER_SAMPLE = 4  # we ask parec for 32-bit floats ("float32le")
 CHUNK_FRAMES = 1024   # frames read per loop: ~21 ms at 48 kHz
+NODE_NAME = "scatch"  # the name qpwgraph shows
+
+
+def parec_cmd(source: str, rate: int, channels: int) -> list[str]:
+    """Build the parec command line (a pure function, so it is testable)."""
+    return [
+        "parec",
+        f"--device={source}",
+        "--format=float32le",
+        f"--rate={rate}",
+        f"--channels={channels}",
+        "--raw",                  # no file header, just samples
+        "--latency-msec=50",
+        # Names shown in qpwgraph / pavucontrol instead of "parec".
+        f"--client-name={NODE_NAME}",
+        "--stream-name=rolling buffer",
+        # --property sets a PipeWire node property on the stream.
+        f"--property=node.name={NODE_NAME}",
+    ]
 
 
 def log(message: str) -> None:
@@ -57,16 +81,8 @@ class Daemon:
     # ---- capture -------------------------------------------------------
 
     def start_capture(self) -> None:
-        cmd = [
-            "parec",
-            f"--device={self.source}",
-            "--format=float32le",
-            f"--rate={self.rate}",
-            f"--channels={self.channels}",
-            "--raw",                  # no file header, just samples
-            "--latency-msec=50",
-        ]
-        log("running: " + " ".join(cmd))
+        cmd = parec_cmd(self.source, self.rate, self.channels)
+        log("running: " + shlex.join(cmd))
         self.parec = subprocess.Popen(cmd, stdout=subprocess.PIPE)
         threading.Thread(target=self._capture_loop, daemon=True).start()
 

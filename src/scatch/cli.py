@@ -58,17 +58,29 @@ def human(n: float) -> str:
     return f"{n / 1024**2:.0f} MB"
 
 
+MIN_BUFFER_S = 1.0     # shorter than this can't hold anything useful
+MAX_RAM_SHARE = 0.5    # the buffer may use at most half of available RAM,
+                       # because saving briefly needs a second copy of it
+
+
 def confirm_memory(args: argparse.Namespace) -> bool:
-    """Tell the user how much RAM the buffer takes and ask whether to go on."""
+    """Tell the user how much RAM the buffer takes and ask whether to go on.
+
+    Hard limit: refuse (even with --yes) a buffer bigger than half the
+    available RAM. Otherwise the copy made while saving would not fit, and
+    the system would swap or the kernel's out-of-memory killer would step in.
+    """
     size = buffer_bytes(args.buffer, args.rate)
     print(f"Buffer of {args.buffer:g}s uses {human(size)} of RAM "
           f"(up to {human(2 * size)} for a moment while saving).")
     avail = available_ram()
     if avail is not None:
         print(f"Available RAM right now: {human(avail)}.")
-        if 2 * size > avail:
-            print("Warning: that is more than your available RAM; "
-                  "saving could fail or make the system swap.")
+        limit = MAX_RAM_SHARE * avail
+        if size > limit:
+            print(f"Refused: the limit is half your available RAM, {human(limit)}, "
+                  f"about {limit / buffer_bytes(60, args.rate):.0f} minutes of buffer.")
+            return False
     if args.yes:
         return True
     if not sys.stdin.isatty():
@@ -97,6 +109,40 @@ Example:
 All options: scatch start --help"""
 
 
+DEFAULT_SOURCE = "@DEFAULT_MONITOR@"  # monitor of the default output
+
+
+def default_output_name() -> str | None:
+    """Human name of the current default output, e.g. "Built-in Audio".
+
+    `wpctl` is WirePlumber's command-line tool (always there with PipeWire
+    on Debian). `inspect @DEFAULT_AUDIO_SINK@` prints the default output's
+    properties, one per line, like:   * node.description = "Built-in Audio"
+    Best effort: if anything goes wrong we just don't show the name.
+    """
+    try:
+        out = subprocess.run(["wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"],
+                             capture_output=True, text=True, timeout=2,
+                             check=False).stdout  # failure = no name, handled below
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r'node\.description = "(.*)"', out)
+    return match.group(1) if match else None
+
+
+def describe_source(source: str) -> str:
+    """Say plainly what will be recorded, before anything starts."""
+    if source != DEFAULT_SOURCE:
+        what = f"source {source}"
+    else:
+        name = default_output_name()
+        what = "what you hear on your default output"
+        if name:
+            what += f" ({name})"
+    return (f"Recording: {what}.\n"
+            'To record something else, rewire the "scatch" node in qpwgraph.')
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     required = (("--buffer", args.buffer), ("--dir", args.dir), ("--format", args.format))
     missing = [flag for flag, value in required if value is None]
@@ -105,6 +151,10 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(START_USAGE)
         return 2  # 2 = "wrong usage", the Unix convention argparse also follows
 
+    if args.buffer < MIN_BUFFER_S:
+        print(f"--buffer must be at least {MIN_BUFFER_S:g}s.")
+        return 2
+
     if ipc.daemon_running():
         print("scatch is already running (use `scatch stop` first).")
         return 1
@@ -112,6 +162,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         print("`parec` not found: sudo apt install pulseaudio-utils")
         return 1
 
+    print(describe_source(args.source))
     if not confirm_memory(args):
         print("Not started.")
         return 1
@@ -223,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--format", choices=["flac", "wav"],
                    help="REQUIRED. flac (lossless, about half the size) or wav")
     s.add_argument("--rate", type=int, default=48000, help="sample rate in Hz (default 48000)")
-    s.add_argument("--source", default="@DEFAULT_MONITOR@",
+    s.add_argument("--source", default=DEFAULT_SOURCE,
                    help="PulseAudio/PipeWire source to record (default: monitor of the default output)")
     s.add_argument("-y", "--yes", action="store_true",
                    help="don't ask for confirmation of the memory use")
