@@ -38,7 +38,7 @@ scatch stop
 | Option | Default | Meaning |
 |---|---|---|
 | `--buffer` | required | How much audio to keep: `45s`, `2m`, `1m30s`, `1h` |
-| `--dir` | required | Folder the save dialog opens in |
+| `--dir` | required | Folder the save dialog opens in. If it doesn't exist, `scatch start` says so before asking to continue, then creates it |
 | `--format` | required | `flac` (lossless, about half the size) or `wav` |
 | `--rate` | `48000` | Sample rate in Hz |
 | `--source` | `@DEFAULT_MONITOR@` | What to record. The default is "what you hear on your default output" |

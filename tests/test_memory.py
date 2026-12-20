@@ -4,7 +4,7 @@ from scatch import cli
 
 
 def args(**kw) -> argparse.Namespace:
-    base = {"buffer": 120.0, "rate": 48000, "yes": False}
+    base = {"buffer": 120.0, "rate": 48000, "yes": False, "dir": None}
     return argparse.Namespace(**(base | kw))
 
 
@@ -59,3 +59,22 @@ def test_minimum_buffer(capsys):
     argv = ["start", "--buffer", "0.5s", "--dir", "/tmp", "--format", "flac"]
     assert cli.main(argv) == 2
     assert "at least 1s" in capsys.readouterr().out
+
+
+def test_missing_folder_is_announced(tmp_path, capsys):
+    folder = tmp_path / "Sampels"                       # a typo
+    assert cli.confirm_memory(args(yes=True, dir=folder))
+    assert f"Folder {folder} doesn't exist and will be created." in capsys.readouterr().out
+    assert not folder.exists()                          # not created by the check
+
+
+def test_existing_folder_is_silent(tmp_path, capsys):
+    assert cli.confirm_memory(args(yes=True, dir=tmp_path))
+    assert "will be created" not in capsys.readouterr().out
+
+
+def test_file_instead_of_folder_is_refused(tmp_path, capsys):
+    file = tmp_path / "notes.txt"
+    file.write_text("x")
+    assert not cli.confirm_memory(args(yes=True, dir=file))
+    assert "is not a folder" in capsys.readouterr().out
