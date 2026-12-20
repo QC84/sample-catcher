@@ -149,3 +149,42 @@ def test_foreground_runs_daemon_in_process(monkeypatch, tmp_path):
             "-y", "--foreground"]
     assert cli.main(argv) == 0
     assert seen["argv"][:2] == ["--seconds", "120.0"]
+
+
+# ---- unknown --source must never end up recording the microphone -------------
+
+PACTL_OUTPUT = (
+    "55\talsa_output.pci-0000_00_1f.3.analog-stereo.monitor\tPipeWire\tfloat32le 2ch 48000Hz\tSUSPENDED\n"
+    "56\talsa_input.pci-0000_00_1f.3.analog-stereo\tPipeWire\ts32le 2ch 48000Hz\tSUSPENDED\n"
+)
+
+
+def test_list_sources_parses_pactl(monkeypatch):
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: types.SimpleNamespace(stdout=PACTL_OUTPUT))
+    assert cli.list_sources() == ["alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
+                                  "alsa_input.pci-0000_00_1f.3.analog-stereo"]
+
+
+def test_unknown_source_is_refused(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "list_sources", lambda: ["alsa_output.x.monitor"])
+    monkeypatch.setattr(cli.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.setattr(cli.subprocess, "Popen",
+                        lambda *a, **k: pytest.fail("daemon started"))
+    argv = ["start", "--buffer", "2m", "--dir", str(tmp_path), "--format", "flac",
+            "-y", "--source", "does-not-exist"]
+    assert cli.main(argv) == 1
+    out = capsys.readouterr().out
+    assert "Unknown source 'does-not-exist'" in out
+    assert "alsa_output.x.monitor" in out          # lists what you can use
+
+
+def test_known_and_default_sources_pass(monkeypatch):
+    monkeypatch.setattr(cli, "list_sources", lambda: ["alsa_output.x.monitor"])
+    assert cli.check_source("alsa_output.x.monitor")
+    assert cli.check_source(cli.DEFAULT_SOURCE)
+
+
+def test_source_check_skipped_when_pactl_is_missing(monkeypatch):
+    # The daemon's no-fallback property is then the only guard.
+    monkeypatch.setattr(cli, "list_sources", lambda: None)
+    assert cli.check_source("anything")

@@ -155,6 +155,39 @@ def default_output_name() -> str | None:
     return match.group(1) if match else None
 
 
+def list_sources() -> list[str] | None:
+    """Names of the sources the sound server knows, or None if we can't ask.
+
+    `pactl` comes with parec (package pulseaudio-utils). Its short list has
+    one source per line, tab-separated: id, name, driver, format, state.
+    Monitors of outputs are sources too (their names end in ".monitor").
+    """
+    try:
+        out = subprocess.run(["pactl", "list", "short", "sources"], capture_output=True,
+                             text=True, timeout=3, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return [line.split("\t")[1] for line in out.splitlines() if line.count("\t") >= 1]
+
+
+def check_source(source: str) -> bool:
+    """Refuse a source name the sound server doesn't know.
+
+    Otherwise PipeWire would record its default input instead, usually the
+    microphone (the daemon also forbids that fallback; this check gives a
+    clear message before anything starts).
+    """
+    if source == DEFAULT_SOURCE:
+        return True
+    known = list_sources()
+    if known is None or source in known:  # can't check: rely on the daemon's guard
+        return True
+    print(f"Unknown source {source!r}. Sources available now:")
+    for name in known:
+        print(f"  {name}")
+    return False
+
+
 def describe_source(source: str) -> str:
     """Say plainly what will be recorded, before anything starts."""
     if source != DEFAULT_SOURCE:
@@ -191,6 +224,9 @@ def cmd_start(args: argparse.Namespace) -> int:
         return 1
     if not shutil.which("parec"):
         print("`parec` not found: sudo apt install pulseaudio-utils")
+        return 1
+    if not check_source(args.source):
+        print("Not started.")
         return 1
 
     print(describe_source(args.source))

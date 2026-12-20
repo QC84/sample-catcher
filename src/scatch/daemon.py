@@ -53,6 +53,7 @@ from .ringbuffer import RingBuffer
 BYTES_PER_SAMPLE = 4  # we ask parec for 32-bit floats ("float32le")
 CHUNK_FRAMES = 1024   # frames read per loop: ~21 ms at 48 kHz
 NODE_NAME = "scatch"  # the name qpwgraph shows
+DEFAULT_SOURCE = "@DEFAULT_MONITOR@"  # monitor of the default output
 BLOCKS_PER_SECOND = 40  # envelope resolution: one peak per 25 ms,
                         # enough new data for `scatch monitor --fps 30`
 CLIP_HOLD_S = 2.0       # keep the CLIP flag lit this long after a clip
@@ -74,6 +75,20 @@ SILENCE_PEAK = 10 ** (THRESHOLDS["silence_dbfs"] / 20)   # dBFS -> linear: 0.001
 
 def parec_cmd(source: str, rate: int, channels: int) -> list[str]:
     """Build the parec command line (a pure function, so it is testable)."""
+    # Never record something other than what was asked. By default, when
+    # the requested source doesn't exist, WirePlumber (PipeWire's session
+    # manager) quietly links the stream to the default *input*: usually
+    # your microphone. These properties forbid that.
+    safety = ["--property=node.dont-fallback=true"]  # target missing: fail instead
+    if source == DEFAULT_SOURCE:
+        # "I want an output's monitor": if WirePlumber ever has to choose a
+        # target itself (e.g. the output was unplugged), it picks the default
+        # output's monitor, never a microphone.
+        safety.append("--property=stream.capture.sink=true")
+    else:
+        # A source you named: if it disappears, stop rather than record
+        # whatever WirePlumber would reconnect us to.
+        safety.append("--property=node.dont-reconnect=true")
     return [
         "parec",
         f"--device={source}",
@@ -87,6 +102,7 @@ def parec_cmd(source: str, rate: int, channels: int) -> list[str]:
         "--stream-name=rolling buffer",
         # --property sets a PipeWire node property on the stream.
         f"--property=node.name={NODE_NAME}",
+        *safety,
     ]
 
 
@@ -368,7 +384,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--channels", type=int, default=2)
     p.add_argument("--dir", type=Path, required=True)
     p.add_argument("--format", choices=["flac", "wav"], default="flac")
-    p.add_argument("--source", default="@DEFAULT_MONITOR@")
+    p.add_argument("--source", default=DEFAULT_SOURCE)
     a = p.parse_args(argv)
 
     # Single instance: keep the lock until this process exits (the kernel
