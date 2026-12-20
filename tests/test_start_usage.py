@@ -19,13 +19,13 @@ def test_start_explains_missing_flags(argv, missing, capsys):
 def test_describe_source_names_default_output(monkeypatch):
     monkeypatch.setattr(cli, "default_output_name", lambda: "Built-in Audio")
     text = cli.describe_source(cli.DEFAULT_SOURCE)
-    assert "Recording: what you hear on Built-in Audio." in text
+    assert "Recording: what you hear on your default output (Built-in Audio)." in text
     assert "qpwgraph" in text
 
 
 def test_describe_source_without_wpctl(monkeypatch):
     monkeypatch.setattr(cli, "default_output_name", lambda: None)
-    assert "your default output." in cli.describe_source(cli.DEFAULT_SOURCE)
+    assert "on your default output." in cli.describe_source(cli.DEFAULT_SOURCE)
 
 
 def test_describe_custom_source():

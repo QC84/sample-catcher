@@ -124,7 +124,9 @@ def describe_source(source: str) -> str:
         what = f"source {source}"
     else:
         name = default_output_name()
-        what = f"what you hear on {name}" if name else "what you hear on your default output"
+        what = "what you hear on your default output"
+        if name:
+            what += f" ({name})"
     return (f"Recording: {what}.\n"
             'To record something else, rewire the "scatch" node in qpwgraph.')
 
