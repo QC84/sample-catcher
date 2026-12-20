@@ -110,7 +110,8 @@ def default_output_name() -> str | None:
     """
     try:
         out = subprocess.run(["wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"],
-                             capture_output=True, text=True, timeout=2).stdout
+                             capture_output=True, text=True, timeout=2,
+                             check=False).stdout  # failure = no name, handled below
     except (OSError, subprocess.SubprocessError):
         return None
     match = re.search(r'node\.description = "(.*)"', out)
