@@ -16,17 +16,17 @@ def test_start_explains_missing_flags(argv, missing, capsys):
     assert "Example:" in out  # the usage text follows
 
 
-def test_describe_source_none():
-    assert "unconnected" in cli.describe_source("none")
-
-
-def test_describe_source_default_names_output(monkeypatch):
+def test_describe_source_names_default_output(monkeypatch):
     monkeypatch.setattr(cli, "default_output_name", lambda: "Built-in Audio")
-    text = cli.describe_source("default")
-    assert "default output plays (now: Built-in Audio)" in text
-    assert "--connect none" in text
+    text = cli.describe_source(cli.DEFAULT_SOURCE)
+    assert "Recording: what you hear on Built-in Audio." in text
+    assert "qpwgraph" in text
 
 
-def test_describe_source_default_without_wpctl(monkeypatch):
+def test_describe_source_without_wpctl(monkeypatch):
     monkeypatch.setattr(cli, "default_output_name", lambda: None)
-    assert "default output plays." in cli.describe_source("default")
+    assert "your default output." in cli.describe_source(cli.DEFAULT_SOURCE)
+
+
+def test_describe_custom_source():
+    assert "Recording: source mic.monitor." in cli.describe_source("mic.monitor")

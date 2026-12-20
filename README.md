@@ -9,10 +9,9 @@ Works on Debian 13 with PipeWire (the default), under both X11 and Wayland.
 ## Install (Debian 13)
 
 ```sh
-# System tools: pw-record (records audio, usually already installed),
-# zenity (save dialog), notify-send (notifications),
-# pipx (installs Python apps cleanly)
-sudo apt install pipewire-bin zenity libnotify-bin pipx
+# System tools: parec (records audio), zenity (save dialog),
+# notify-send (notifications), pipx (installs Python apps cleanly)
+sudo apt install pulseaudio-utils zenity libnotify-bin pipx
 # On KDE, scatch uses kdialog instead (usually preinstalled): sudo apt install kdialog
 
 # Install scatch itself from a clone of this repo
@@ -41,7 +40,7 @@ scatch stop
 | `--dir` | required | Folder the save dialog opens in |
 | `--format` | required | `flac` (lossless, about half the size) or `wav` |
 | `--rate` | `48000` | Sample rate in Hz |
-| `--connect` | `default` | `default`: record what your default output plays. `none`: start unconnected, to wire in qpwgraph |
+| `--source` | `@DEFAULT_MONITOR@` | What to record. The default is "what you hear on your default output" |
 | `-y`, `--yes` | off | Don't ask to confirm the memory use (for scripts) |
 | `--foreground` | off | Run in the terminal (Ctrl+C to stop), useful for debugging |
 
@@ -56,28 +55,27 @@ because the buffer is copied so capture can continue.
 
 ## Choosing what to record (qpwgraph)
 
-scatch appears in the PipeWire graph as a node called **scatch**, with two
-input ports (left and right). Open qpwgraph (`sudo apt install qpwgraph`)
-to see it.
+By default scatch records what you hear: the *monitor* of your default
+output. `scatch start` prints which output that is before starting.
 
-`scatch start` always prints what it is about to record.
+In the PipeWire graph, scatch is a node called **scatch** with two input
+ports (left and right). Open qpwgraph (`sudo apt install qpwgraph`) to take
+full control: remove its link to your output, or drag in links from any app,
+output monitor or microphone. Several sources are mixed together.
 
-- `--connect default` (what you get if you leave it out) links it to the *monitor* of your default output, so
-  it records everything you hear. If you switch outputs (say, speakers to
-  headphones), the link follows.
-- `--connect none` starts it with no links. Drag connections in qpwgraph
-  from any app, output monitor or microphone into scatch's inputs. You can
-  mix several sources: they are summed.
-
-**Caveat:** links you draw by hand are lost when scatch restarts, because
-the node is recreated. To keep them, save your wiring as a qpwgraph
-*patchbay* (Patchbay > Save, then enable Patchbay > Activated): qpwgraph
-then reconnects scatch automatically whenever it reappears.
+Two caveats:
+- The default output is picked once, when scatch starts. If you change it
+  later (say, speakers to Bluetooth headphones), scatch keeps recording the
+  old one: restart scatch, or rewire it in qpwgraph.
+- Links you draw by hand are lost when scatch restarts, because the node is
+  recreated. To keep them, save your wiring as a qpwgraph *patchbay*
+  (Patchbay > Save, then enable Patchbay > Activated): qpwgraph then
+  reconnects scatch whenever it reappears.
 
 ## How it works
 
 ```
-scatch start ──spawns──► daemon: pw-record → ring buffer (last N seconds, in RAM)
+scatch start ──spawns──► daemon: parec → ring buffer (last N seconds, in RAM)
 scatch save  ──socket──► daemon copies the buffer, writes a temp file
              ◄─reply───  then scatch opens the save dialog and moves the file
 scatch stop  ──socket──► daemon exits

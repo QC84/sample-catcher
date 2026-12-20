@@ -1,6 +1,6 @@
 """Daemon tests without real audio.
 
-We build a Daemon but never call start_capture(), so `pw-record` never runs.
+We build a Daemon but never call start_capture(), so `parec` never runs.
 Instead we push a synthetic sine wave straight into its ring buffer.
 """
 
@@ -25,7 +25,7 @@ def private_runtime_dir(tmp_path, monkeypatch):
 
 def make_daemon(fmt: str, seconds: float = 1.0) -> Daemon:
     d = Daemon(seconds=seconds, rate=RATE, channels=2,
-               out_dir=ipc.runtime_dir(), fmt=fmt, connect="none")
+               out_dir=ipc.runtime_dir(), fmt=fmt, source="unused")
     t = np.arange(int(0.5 * RATE)) / RATE              # half a second
     sine = (0.5 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
     d.buffer.write(np.column_stack([sine, sine]))       # stereo
@@ -46,7 +46,7 @@ def test_snapshot_writes_readable_file(fmt):
 
 
 def test_empty_buffer_is_an_error():
-    d = Daemon(1.0, RATE, 2, ipc.runtime_dir(), "flac", "none")
+    d = Daemon(1.0, RATE, 2, ipc.runtime_dir(), "flac", "unused")
     assert d.snapshot_to_temp() == {"ok": False, "error": "buffer is empty"}
 
 
