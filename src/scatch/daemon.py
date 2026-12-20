@@ -49,6 +49,7 @@ import soundfile as sf
 
 from . import ipc
 from .ringbuffer import RingBuffer
+from .sysinfo import available_ram
 
 BYTES_PER_SAMPLE = 4  # we ask parec for 32-bit floats ("float32le")
 CHUNK_FRAMES = 1024   # frames read per loop: ~21 ms at 48 kHz
@@ -62,6 +63,7 @@ CLIENT_TIMEOUT_S = 5.0  # a client must send its request within this time
 STARTUP_WAIT_S = 3.0    # how long to wait for the first audio from parec
 PARTIAL_GLOB = ".scatch-*.partial.*"  # temp files of saves in progress
 PARTIAL_MAX_AGE_S = 3600
+SAVE_RAM_MARGIN = 200 * 1024**2  # keep this much RAM free for everything else
 
 # Sanity-check thresholds for `scatch monitor`. They are sent with every
 # status reply, so the monitor displays exactly what is being applied.
@@ -279,10 +281,26 @@ class Daemon:
             self._save_lock.release()
 
     def _snapshot_to_temp(self) -> dict:
+        # 0) The copy below needs as much RAM as the audio in the buffer. RAM
+        #    was checked at start, but other apps may have used it since: if
+        #    it doesn't fit now, the kernel's out-of-memory killer could kill
+        #    this daemon and the whole buffer would be lost. Refuse instead.
+        need = len(self.buffer) * self.channels * BYTES_PER_SAMPLE
+        avail = available_ram()
+        if avail is not None and need + SAVE_RAM_MARGIN > avail:
+            mb = 1024**2
+            return {"ok": False, "error": (
+                f"not enough free RAM to copy the buffer (needs {need // mb} MB, "
+                f"{avail // mb} MB available): close some apps and try again")}
         # 1) Freeze: copy the buffer right now, before anything slow happens.
+        #    The capture thread can't write while this copy runs (they share a
+        #    lock), so its duration is logged: a long copy could drop audio.
+        started = time.perf_counter()
         audio = self.buffer.snapshot()
+        copy_ms = (time.perf_counter() - started) * 1000
         if len(audio) == 0:
             return {"ok": False, "error": "buffer is empty"}
+        log(f"froze {len(audio) / self.rate:.1f}s of audio in {copy_ms:.0f} ms")
         # 2) Encode to a hidden temp file in the save folder. The client
         #    renames it once the user has picked a name (instant when it stays
         #    on the same disk), or deletes it on cancel.

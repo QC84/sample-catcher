@@ -78,3 +78,13 @@ def test_free_path(tmp_path):
     (tmp_path / "a.wav").touch()
     (tmp_path / "a-2.wav").touch()
     assert picker.free_path(tmp_path / "a.wav") == tmp_path / "a-3.wav"
+
+
+def test_other_format_extension_is_replaced(dialog, tmp_path):
+    dialog["out"] = f"{tmp_path}/kick.wav"      # while recording flac
+    assert picker.ask_save_path(tmp_path / "x.flac", "flac") == tmp_path / "kick.flac"
+
+
+def test_unrelated_extension_is_kept(dialog, tmp_path):
+    dialog["out"] = f"{tmp_path}/take.v2"
+    assert picker.ask_save_path(tmp_path / "x.flac", "flac") == tmp_path / "take.v2.flac"

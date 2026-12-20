@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import ipc
 from .picker import PickerError, ask_save_path, free_path, notify
+from .sysinfo import available_ram
 
 NUMBER = r"\d+(?:\.\d+)?"
 # Each unit at most once, in the order h, m, s: "1h30m" yes, "30s1m" or "1m1m" no.
@@ -39,21 +40,6 @@ def parse_duration(text: str) -> float:
 def buffer_bytes(seconds: float, rate: int, channels: int = 2) -> int:
     """RAM used by the ring buffer: one 4-byte float per sample per channel."""
     return int(seconds * rate) * channels * 4
-
-
-def available_ram() -> int | None:
-    """Memory the kernel says is available for new programs, in bytes.
-
-    /proc/meminfo is a text file the Linux kernel generates on the fly;
-    "MemAvailable" accounts for caches that can be freed if needed.
-    """
-    try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) * 1024  # value is in kB
-    except OSError:
-        pass
-    return None
 
 
 def human(n: float) -> str:
