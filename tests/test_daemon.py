@@ -73,7 +73,7 @@ def test_ipc_round_trip():
 
 # ---- status (used by `scatch monitor`) ------------------------------------
 
-def test_status_reports_fill_peaks_and_activity():
+def test_status_reports_fill_and_peaks():
     d = Daemon(2.0, RATE, 2, ipc.runtime_dir(), "flac", "unused")
     t = np.arange(RATE // 2) / RATE                     # half a second
     sine = (0.5 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
@@ -81,17 +81,13 @@ def test_status_reports_fill_peaks_and_activity():
     d.buffer.write(frames)
     d.feed_envelope(frames)
 
-    st = d.status(width=60)
+    st = d.status()
     assert st["filled_s"] == 0.5 and st["capacity_s"] == 2.0
     assert st["peak"][0] == pytest.approx(0.5, abs=1e-3)
     assert st["peak"][1] == pytest.approx(0.125, abs=1e-3)
     assert st["peak_window"] == pytest.approx(0.5, abs=1e-3)
     assert st["clip"] is False
     assert st["silent_s"] < 1
-    activity = st["activity"]
-    assert len(activity) == 60                          # one column per second
-    # Only the last half second has sound: everything before is silent.
-    assert max(activity[:-1]) == 0 and activity[-1] > 0.4
 
 
 def test_silence_is_timed(monkeypatch):
@@ -99,7 +95,7 @@ def test_silence_is_timed(monkeypatch):
     d.feed_envelope(np.full((d.block, 2), 0.0005, dtype=np.float32))  # -66 dBFS
     later = time.monotonic() + 7
     monkeypatch.setattr(time, "monotonic", lambda: later)
-    assert d.status(10)["silent_s"] >= 7
+    assert d.status()["silent_s"] >= 7
 
 
 def test_envelope_keeps_partial_blocks():
@@ -113,11 +109,11 @@ def test_envelope_keeps_partial_blocks():
 def test_clip_flag():
     d = Daemon(1.0, RATE, 2, ipc.runtime_dir(), "flac", "unused")
     d.feed_envelope(np.full((d.block, 2), 1.2, dtype=np.float32))
-    assert d.status(10)["clip"] is True
+    assert d.status()["clip"] is True
 
 
 def test_saved_updates_count():
     d = Daemon(1.0, RATE, 2, ipc.runtime_dir(), "flac", "unused")
     d.handle({"cmd": "saved", "path": "/x/kick.flac"})
-    st = d.status(10)
+    st = d.status()
     assert st["saves"] == 1 and st["last_file"] == "/x/kick.flac"

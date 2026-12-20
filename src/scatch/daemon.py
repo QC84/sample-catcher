@@ -21,8 +21,8 @@ Waveform data for `scatch monitor`:
     the capture thread also keeps an "envelope": the loudest sample of
     every 25 ms block, per channel, in a second, tiny ring buffer
     (1 hour = 144,000 blocks x 2 channels = 1.2 MB). The `status` command
-    answers from that: current levels, how long it has been silent, the
-    loudest peak of the last 10 s (gain check) and the last 60 s of activity.
+    answers from that: current levels, how long it has been silent and the
+    loudest peak of the last 10 s (gain check).
 
 Threads in this process:
     - capture thread: reads parec's output, writes into the RingBuffer
@@ -60,7 +60,6 @@ THRESHOLDS = {
     "silence_after_s": 5,   # ...for this long before warning
     "quiet_dbfs": -30.0,    # loudest peak of the window below this = too quiet
     "window_s": 10,         # gain check window
-    "activity_s": 60,       # length of the activity line
 }
 SILENCE_PEAK = 10 ** (THRESHOLDS["silence_dbfs"] / 20)   # dBFS -> linear: 0.001
 
@@ -101,8 +100,8 @@ class Daemon:
         self.parec: subprocess.Popen | None = None
         # Envelope (see module docstring). `block` = frames per peak value.
         self.block = rate // BLOCKS_PER_SECOND
-        # At least 60 s, so the activity line works even with a short buffer.
-        env_seconds = max(seconds, THRESHOLDS["activity_s"])
+        # At least the gain check window, even with a shorter buffer.
+        env_seconds = max(seconds, THRESHOLDS["window_s"])
         self.envelope = RingBuffer(int(env_seconds * BLOCKS_PER_SECOND), channels)
         self._pending = np.zeros((0, channels), dtype=np.float32)
         self.last_clip = float("-inf")   # time.monotonic() of the last clip
@@ -163,7 +162,7 @@ class Daemon:
         if cmd == "save":
             return self.snapshot_to_temp()
         if cmd == "status":
-            return self.status(int(msg.get("width", 60)))
+            return self.status()
         if cmd == "saved":  # sent by `scatch save` once the file is in place
             self.saves += 1
             self.last_file = msg.get("path")
@@ -173,7 +172,7 @@ class Daemon:
             return {"ok": True}
         return {"ok": False, "error": f"unknown command {cmd!r}"}
 
-    def status(self, width: int) -> dict:
+    def status(self) -> dict:
         """Everything `scatch monitor` draws, cheap enough to ask 30x/second."""
         env = self.envelope.snapshot()                 # oldest -> newest
         loudest = env.max(axis=1) if len(env) else np.zeros(0, np.float32)
@@ -183,15 +182,6 @@ class Daemon:
         # Gain check: loudest peak over the last 10 s, L and R together.
         window = loudest[-THRESHOLDS["window_s"] * BLOCKS_PER_SECOND:]
         peak_window = float(window.max()) if len(window) else 0.0
-        # Activity line: the last 60 s split into `width` columns, padded
-        # with silence on the left until 60 s have been captured.
-        width = max(1, min(width, 500))
-        n = THRESHOLDS["activity_s"] * BLOCKS_PER_SECOND
-        last = np.zeros(n, dtype=np.float32)
-        tail = loudest[-n:]
-        if len(tail):
-            last[-len(tail):] = tail
-        activity = [float(c.max()) for c in np.array_split(last, width) if len(c)]
         return {
             "ok": True,
             "filled_s": len(self.buffer) / self.rate,
@@ -205,7 +195,6 @@ class Daemon:
             "clip": time.monotonic() - self.last_clip < CLIP_HOLD_S,
             "silent_s": round(time.monotonic() - self.last_signal, 1),
             "peak_window": round(peak_window, 5),
-            "activity": [round(c, 4) for c in activity],
             "thresholds": THRESHOLDS,
             "saves": self.saves,
             "last_file": self.last_file,

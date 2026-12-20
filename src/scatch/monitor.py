@@ -22,25 +22,11 @@ from . import ipc
 DEFAULT_FPS = 10
 MIN_FPS, MAX_FPS = 1, 30   # above 30, terminals flicker and CPU use climbs
 FLOOR_DB = -60.0             # quieter than this is drawn as silence
-BARS = " ▁▂▃▄▅▆▇█"           # 9 heights, index 0 = silence
 
 
 def to_db(peak: float) -> float:
     """Linear peak (1.0 = full scale) to dBFS, clamped at FLOOR_DB."""
     return max(FLOOR_DB, 20 * math.log10(peak)) if peak > 0 else FLOOR_DB
-
-
-def sparkline(columns: list[float]) -> Text:
-    """One block character per column, height on a dB scale.
-
-    A dB scale (not linear) so quiet passages are still visible: -30 dBFS
-    is half height instead of a barely visible 3%.
-    """
-    chars = []
-    for peak in columns:
-        frac = 1 - to_db(peak) / FLOOR_DB          # 0.0 (floor) .. 1.0 (0 dB)
-        chars.append(BARS[round(frac * (len(BARS) - 1))])
-    return Text("".join(chars), style="cyan")
 
 
 def meter(label: str, peak: float, width: int) -> Text:
@@ -101,7 +87,6 @@ def render(st: dict, width: int) -> Panel:
               else st["source"]) + ', node "scatch"'
     clip = Text(" CLIP ", style="bold white on red") if st["clip"] else Text("")
     fill_text = fill(st["filled_s"], st["capacity_s"])
-    label = f"Last {st['thresholds']['activity_s']} s "
     lines = [
         status_line(st),
         verdict(st),
@@ -111,7 +96,6 @@ def render(st: dict, width: int) -> Panel:
         Text(""),
         Text.assemble("Buffer    ", fill_bar(st["filled_s"], st["capacity_s"],
                                             width - 12 - len(fill_text)), "  ", fill_text),
-        Text.assemble(label, sparkline(st["activity"])),
         Text(""),
         Text(f"Source  {source}"),
         Text(f"Format  {st['format']}, {st['rate']} Hz, 24-bit   "
@@ -135,8 +119,7 @@ def run(fps: int = DEFAULT_FPS) -> int:
                 # Panel border + padding take 4 columns.
                 width = max(30, console.width - 4)
                 try:
-                    # The activity line starts after its 10-character label.
-                    st = ipc.request({"cmd": "status", "width": width - 10}, timeout=5)
+                    st = ipc.request({"cmd": "status"}, timeout=5)
                 except (OSError, ConnectionError, ValueError):
                     live.stop()
                     console.print("scatch is not running.")

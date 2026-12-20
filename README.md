@@ -72,7 +72,6 @@ actually coming in, or the level was far too low:
   **Too quiet** (below −30 dBFS) or **CLIPPING** (0 dBFS reached)
 - left/right level meters in dBFS, with a red **CLIP** flag for 2 s after a clip
 - buffer fill as a bar and `45/3600s (1%)`
-- a one-line activity graph of the last 60 s
 - source, format, RAM, folder, number of saves and the last saved file
 - the thresholds above, so you always know what the warnings mean
 
@@ -105,7 +104,7 @@ Two caveats:
 scatch start ──spawns──► daemon: parec → ring buffer (last N seconds, in RAM)
 scatch save  ──socket──► daemon copies the buffer, writes a temp file
              ◄─reply───  then scatch opens the save dialog and moves the file
-scatch monitor ─socket─► daemon replies with levels + activity, --fps times/second
+scatch monitor ─socket─► daemon replies with levels + fill, --fps times/second
 scatch stop  ──socket──► daemon exits
 ```
 

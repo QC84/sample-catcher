@@ -11,7 +11,7 @@ STATUS = {
     "filled_s": 75, "capacity_s": 120, "ram_bytes": 46 * 1024**2,
     "source": "@DEFAULT_MONITOR@", "format": "flac", "rate": 48000, "dir": "/home/q/Samples",
     "peak": [0.5, 1.0], "clip": True, "silent_s": 0.0, "peak_window": 0.5,
-    "activity": [0.0, 0.001, 0.03, 1.0], "thresholds": THRESHOLDS,
+    "thresholds": THRESHOLDS,
     "saves": 2, "last_file": "/home/q/Samples/kick.flac",
 }
 
@@ -33,15 +33,10 @@ def test_fill():
     assert monitor.fill(3600, 3600) == "3600/3600s (100%)"
 
 
-def test_sparkline_heights():
-    # silence -> blank, -60 dB -> blank, ~-30 dB -> middle, 0 dB -> full
-    assert monitor.sparkline([0.0, 0.001, 0.0316, 1.0]).plain == "  ▄█"
-
-
 def test_render_shows_everything():
     text = draw()
     for expected in ("● RECORDING", "Level OK", "75/120s (62%)", "46 MB", "CLIP",
-                     "-6.0 dBFS", "Last 60 s", "default output", "Saves   2", "kick.flac",
+                     "-6.0 dBFS", "default output", "Saves   2", "kick.flac",
                      "Silent: < -60 dBFS for 5 s", "Too quiet: peak < -30 dBFS over 10 s"):
         assert expected in text, expected
 
