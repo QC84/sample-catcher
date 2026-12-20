@@ -34,6 +34,7 @@ Threads in this process:
 
 import argparse
 import os
+import secrets
 import shlex
 import signal
 import socket
@@ -56,6 +57,8 @@ BLOCKS_PER_SECOND = 40  # envelope resolution: one peak per 25 ms,
                         # enough new data for `scatch monitor --fps 30`
 CLIP_HOLD_S = 2.0       # keep the CLIP flag lit this long after a clip
 CLIENT_TIMEOUT_S = 5.0  # a client must send its request within this time
+PARTIAL_GLOB = ".scatch-*.partial.*"  # temp files of saves in progress
+PARTIAL_MAX_AGE_S = 3600
 
 # Sanity-check thresholds for `scatch monitor`. They are sent with every
 # status reply, so the monitor displays exactly what is being applied.
@@ -228,12 +231,34 @@ class Daemon:
         #    Why not /run/user? It lives in RAM and is capped at ~10% of it,
         #    so a long buffer would not fit.
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        tmp = self.out_dir / f".scatch-{stamp}.partial.{self.fmt}"
-        # 24-bit PCM: more headroom than CD's 16-bit, readable by every DAW.
-        sf.write(tmp, audio, self.rate, format=self.fmt.upper(), subtype="PCM_24")
+        # The random part keeps two saves within the same second apart.
+        # (Not tempfile.mkstemp: it creates files readable by you only, and
+        # the saved sample would keep those permissions.)
+        tmp = self.out_dir / f".scatch-{stamp}-{secrets.token_hex(4)}.partial.{self.fmt}"
+        try:
+            # 24-bit PCM: more headroom than CD's 16-bit, readable by every DAW.
+            sf.write(tmp, audio, self.rate, format=self.fmt.upper(), subtype="PCM_24")
+        except BaseException:
+            # Disk full, folder deleted...: don't leave half a file behind.
+            tmp.unlink(missing_ok=True)
+            raise
         log(f"snapshot: {len(audio) / self.rate:.1f}s -> {tmp}")
         return {"ok": True, "path": str(tmp), "dir": str(self.out_dir),
                 "format": self.fmt, "stamp": stamp}
+
+    def clean_old_partials(self) -> None:
+        """Delete temp files left behind by a crash or a killed `scatch save`.
+
+        Only those older than an hour: a younger one may still belong to a
+        save whose dialog is open right now.
+        """
+        for tmp in self.out_dir.glob(PARTIAL_GLOB):
+            try:
+                if time.time() - tmp.stat().st_mtime > PARTIAL_MAX_AGE_S:
+                    tmp.unlink()
+                    log(f"deleted leftover temp file {tmp}")
+            except OSError:
+                pass  # already gone, or not ours to delete: not worth failing for
 
     def shutdown(self) -> None:
         self.running = False
@@ -325,6 +350,7 @@ def main(argv: list[str] | None = None) -> None:
     # Ctrl+C (foreground mode) or `kill` both lead to a clean shutdown.
     signal.signal(signal.SIGTERM, lambda *_: d.shutdown())
     signal.signal(signal.SIGINT, lambda *_: d.shutdown())
+    d.clean_old_partials()
     d.start_capture()
     d.serve()
     sys.exit(0)

@@ -45,8 +45,20 @@ scatch stop
 | `-y`, `--yes` | off | Don't ask to confirm the memory use (for scripts) |
 | `--foreground` | off | Run in the terminal (Ctrl+C to stop), useful for debugging |
 
-Files are saved as 24-bit, stereo. If you cancel the dialog, the snapshot is
-discarded. Logs are in `$XDG_RUNTIME_DIR/scatch/daemon.log`.
+Files are saved as 24-bit, stereo. Logs are in `$XDG_RUNTIME_DIR/scatch/daemon.log`.
+
+What happens to a snapshot:
+- **Cancel** in the dialog (or Ctrl+C in the terminal): it is discarded.
+- **A name without extension** (`kick`): saved as `kick.flac`. If that file
+  already exists, it becomes `kick-2.flac` rather than replacing it.
+- **Anything goes wrong** (no dialog could open, the chosen folder isn't
+  writable, disk full...): it is kept in the `--dir` folder under its
+  default name, `scatch-<date>-<time>.flac`, and a notification says so.
+  A sample is only ever lost if you asked for it.
+
+While a save is in progress, the snapshot is a hidden file
+`.scatch-*.partial.flac` in the `--dir` folder, so that folder needs free
+space for it. Leftovers from a crash are deleted the next time scatch starts.
 
 Memory use: about 22 MB per minute of buffer (48 kHz, stereo, 32-bit float),
 so 1 hour is about 1.3 GB. `scatch start` shows the exact amount and your
