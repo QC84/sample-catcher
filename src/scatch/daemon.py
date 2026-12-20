@@ -138,12 +138,12 @@ class Daemon:
             while self.running:
                 try:
                     conn, _ = server.accept()
-                except socket.timeout:
+                except TimeoutError:  # accept() timed out after 1 s
                     continue
                 with conn:
                     try:
                         reply = self.handle(ipc.recv_line(conn))
-                    except Exception as exc:  # report errors, never crash
+                    except Exception as exc:  # noqa: BLE001 -- on purpose: report any error to the client, never crash
                         reply = {"ok": False, "error": str(exc)}
                     ipc.send_line(conn, reply)
         finally:

@@ -30,7 +30,7 @@ def ask_save_path(default_path: Path, extension: str) -> Path | None:
     else:
         raise RuntimeError("no file picker found: install zenity or kdialog")
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    result = subprocess.run(cmd, check=False, capture_output=True, text=True)
     chosen = result.stdout.strip()
     if result.returncode != 0 or not chosen:
         return None
