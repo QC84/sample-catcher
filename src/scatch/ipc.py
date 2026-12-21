@@ -19,6 +19,7 @@ import json
 import os
 import socket
 import stat
+import time
 from pathlib import Path
 
 DEFAULT_SOURCE = "@DEFAULT_MONITOR@"  # monitor of the default output
@@ -95,10 +96,21 @@ def send_line(conn: socket.socket, message: dict) -> None:
     conn.sendall((json.dumps(message) + "\n").encode())
 
 
-def recv_line(conn: socket.socket) -> dict:
-    """Read bytes until a newline, then decode the JSON."""
+def recv_line(conn: socket.socket, total_timeout: float | None = None) -> dict:
+    """Read bytes until a newline, then decode the JSON.
+
+    A socket timeout applies to each `recv` separately, so a client sending
+    one byte every few seconds could keep us here forever. `total_timeout`
+    caps the whole message instead.
+    """
+    end = None if total_timeout is None else time.monotonic() + total_timeout
     data = b""
     while not data.endswith(b"\n"):
+        if end is not None:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("request took too long")
+            conn.settimeout(remaining)
         chunk = conn.recv(4096)
         if not chunk:  # other side closed the connection
             break
