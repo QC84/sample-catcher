@@ -51,6 +51,6 @@ def test_start_explains_a_daemon_whose_capture_stopped(tmp_path, monkeypatch, ca
     argv = ["start", "--buffer", "2m", "--dir", str(tmp_path), "--format", "flac", "-y"]
     assert cli.main(argv) == 1
     out = capsys.readouterr().out
-    assert "capture stopped (parec stopped unexpectedly)" in out
+    assert "capture stopped.\nReason: parec stopped unexpectedly" in out
     assert "scatch save" in out and "scatch stop" in out
     os.close(fd)

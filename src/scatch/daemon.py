@@ -213,8 +213,8 @@ class Daemon:
             # main() reports the failure and exits.
             log(reason)
             return
-        log(f"{reason}; capture stopped, the buffer is kept "
-            "(`scatch save` keeps it, `scatch stop` ends scatch)")
+        log("capture stopped, the buffer is kept: `scatch save` keeps it, "
+            f"`scatch stop` ends scatch. Reason: {reason}")
         notify("capture stopped: the buffer is kept. "
                "Save it with `scatch save`, then run `scatch stop`")
 
@@ -226,8 +226,8 @@ class Daemon:
             data = stream.read1(CHUNK_FRAMES * bytes_per_frame)
             if not data:  # parec exited
                 if self.running:  # not because we asked it to (scatch stop)
-                    self.capture_stopped("parec stopped unexpectedly "
-                                         "(sound server restarted? source unplugged?)")
+                    self.capture_stopped("parec stopped unexpectedly: the sound server "
+                                         "restarted, or the source was unplugged?")
                 return
             self.first_audio.set()
             data = leftover + data

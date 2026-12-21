@@ -207,8 +207,8 @@ def already_running_message() -> str:
     except (OSError, ValueError):
         st = {}  # busy or starting up: the plain message fits
     if st.get("ok") and not st.get("capturing", True):
-        return ("scatch is still holding its buffer, but its capture stopped "
-                f"({st.get('stopped_reason')}).\n"
+        return ("scatch is still holding its buffer, but its capture stopped.\n"
+                f"Reason: {st.get('stopped_reason')}\n"
                 "Run `scatch save` if you want that audio, then `scatch stop`, "
                 "then start again.")
     return "scatch is already running (use `scatch stop` first)."
@@ -330,8 +330,9 @@ def cmd_save(args: argparse.Namespace) -> int:
     if not reply.get("capturing", True):
         # Capture stopped earlier (see daemon.capture_stopped): say so, so
         # nobody wonders why the last few minutes are missing.
-        print(f"note: capture stopped {ago(reply.get('stopped_s', 0))} "
-              f"({reply.get('stopped_reason')}); this sample ends there.")
+        print(f"note: capture stopped {ago(reply.get('stopped_s', 0))}, "
+              "this sample ends there.\n"
+              f"Reason: {reply.get('stopped_reason')}")
 
     tmp = Path(reply["path"])
     fmt = reply["format"]

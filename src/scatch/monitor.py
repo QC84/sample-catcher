@@ -67,8 +67,8 @@ def status_line(st: dict) -> Text:
         # parec ended on its own: nothing new arrives, the buffer is kept.
         return Text.assemble(
             Text(f"■ CAPTURE STOPPED {ago(st['stopped_s'])}", style="bold white on red"),
-            Text(f"\n{st['stopped_reason']}. The buffer is kept: "
-                 "`scatch save` it, then `scatch stop`.", style="red"))
+            Text(f"\nReason: {st['stopped_reason']}\n"
+                 "The buffer is kept: `scatch save` it, then `scatch stop`.", style="red"))
     th = st["thresholds"]
     if st["silent_s"] > th["silence_after_s"]:
         return Text(f"⚠ SILENT for {st['silent_s']:.0f}s", style="bold white on red")

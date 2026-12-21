@@ -83,7 +83,9 @@ def test_save_after_capture_stopped_says_so(save, tmp_path, monkeypatch, capsys)
                         lambda msg, **kw: reply if msg["cmd"] == "save" else {"ok": True})
     dialog_answers(monkeypatch, tmp_path / "kick.flac")
     assert cli.main(["save"]) == 0
-    assert "note: capture stopped 1m ago" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "note: capture stopped 1m ago, this sample ends there." in out
+    assert "Reason: parec stopped unexpectedly" in out
     assert (tmp_path / "kick.flac").read_bytes() == b"audio"   # saved as usual
 
 
