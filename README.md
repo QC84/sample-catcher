@@ -51,6 +51,9 @@ What happens to a snapshot:
 - **Cancel** in the dialog (or Ctrl+C in the terminal): it is discarded.
 - **A name without extension** (`kick`): saved as `kick.flac`. If that file
   already exists, it becomes `kick-2.flac` rather than replacing it.
+- **Another disk** (e.g. a USB stick): the sample is copied there under a
+  hidden name first and renamed once complete, so a failed copy never
+  leaves a half-written file under the name you chose.
 - **Anything goes wrong** (no dialog could open, the chosen folder isn't
   writable, disk full...): it is kept in the `--dir` folder under its
   default name, `scatch-<date>-<time>.flac`, and a notification says so.
@@ -69,7 +72,8 @@ saying so). Nothing new is recorded until you run `scatch stop`, then
 
 Memory use: about 22 MB per minute of buffer (48 kHz, stereo, 32-bit float),
 so 1 hour is about 1.3 GB. `scatch start` shows the exact amount and your
-available RAM, and asks before starting. Saving briefly needs twice that,
+available RAM, and asks before starting. The whole amount is taken as soon
+as scatch starts, not gradually as the buffer fills. Saving briefly needs twice that,
 because the buffer is copied so capture can continue.
 
 Limits: the buffer must be at least 1 s, and at most half your available
@@ -112,14 +116,28 @@ ports (left and right). Open qpwgraph (`sudo apt install qpwgraph`) to take
 full control: remove its link to your output, or drag in links from any app,
 output monitor or microphone. Several sources are mixed together.
 
-Two caveats:
+Things that can be confusing:
 - The default output is picked once, when scatch starts. If you change it
   later (say, speakers to Bluetooth headphones), scatch keeps recording the
   old one: restart scatch, or rewire it in qpwgraph.
-- Links you draw by hand are lost when scatch restarts, because the node is
-  recreated. To keep them, save your wiring as a qpwgraph *patchbay*
-  (Patchbay > Save, then enable Patchbay > Activated): qpwgraph then
-  reconnects scatch whenever it reappears.
+- **A link you draw by hand lasts only as long as both nodes exist.** Some
+  apps remove their node when they go quiet and create a new one when they
+  play again. Firefox does this a few seconds after you pause: its node
+  disappears from qpwgraph, taking your link to scatch with it, and when
+  you press play the new node goes to your default output only. scatch is
+  still running and recording; it just isn't getting that app any more.
+  The same happens to all your hand-drawn links when scatch restarts,
+  because its own node is recreated too.
+
+**To make your wiring stick**, save it as a qpwgraph *patchbay*:
+1. Draw the links you want in qpwgraph (e.g. Firefox → scatch).
+2. Patchbay > Save, pick a file.
+3. Enable Patchbay > Activated, and keep qpwgraph running (it can sit in
+   the system tray).
+
+qpwgraph then redraws those links every time a node with the same name
+appears: Firefox after a pause, scatch after a restart. It matches apps by
+name, so "Firefox" means all of Firefox's audio, not one particular tab.
 
 scatch never records your microphone unless you name it. Left alone,
 PipeWire would record your default *input* (usually the microphone) when

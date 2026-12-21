@@ -26,6 +26,14 @@ class RingBuffer:
             raise ValueError(f"capacity must be at least 1 frame, got {capacity_frames}")
         # One row per audio frame, one column per channel (left, right).
         self._data = np.zeros((capacity_frames, channels), dtype=np.float32)
+        # For a big array, np.zeros only gets a *promise* of memory from
+        # Linux: real RAM is handed over page by page, the first time each
+        # page is written. The buffer would then take its RAM gradually as it
+        # fills, maybe an hour later, when other apps may have used it (and
+        # the out-of-memory killer would pick this, the biggest process).
+        # Writing every page once now takes the RAM right away, while the
+        # confirmation `scatch start` showed is still true.
+        self._data.fill(0)
         self._capacity = capacity_frames
         self._head = 0          # where the next frame will be written
         self._filled = False    # becomes True once we've wrapped around once

@@ -3,6 +3,8 @@
 The rule under test: a sample is only lost when the user asked for it.
 """
 
+from pathlib import Path
+
 import pytest
 
 from scatch import cli
@@ -61,7 +63,7 @@ def test_failed_move_keeps_the_sample(save, tmp_path, monkeypatch, capsys):
 
     def refuse(src, dst):
         raise PermissionError(13, "Permission denied")
-    monkeypatch.setattr(cli.shutil, "move", refuse)
+    monkeypatch.setattr(cli, "move_into_place", refuse)
     assert cli.main(["save"]) == 1
     assert (tmp_path / "scatch-20261220-210000.flac").read_bytes() == b"audio"
     assert "Permission denied" in capsys.readouterr().out
@@ -95,3 +97,46 @@ def test_save_after_capture_stopped_says_so(save, tmp_path, monkeypatch, capsys)
     (3599, "59 minutes ago"), (3600, "1 hour ago"), (7300, "2 hours ago")])
 def test_ago(seconds, text):
     assert cli.ago(seconds) == text
+
+
+# ---- M2: saving to another disk never leaves a half-written file ------------
+
+def other_disk(monkeypatch, tmp):
+    """Make renaming the snapshot fail the way it does across disks."""
+    import errno
+    import os
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if Path(src) == tmp:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return real_replace(src, dst)
+    monkeypatch.setattr(cli.os, "replace", replace)
+
+
+def test_save_to_another_disk(save, tmp_path, monkeypatch):
+    other_disk(monkeypatch, save)
+    usb = tmp_path / "usb"
+    dialog_answers(monkeypatch, usb / "kick.flac")
+    assert cli.main(["save"]) == 0
+    assert (usb / "kick.flac").read_bytes() == b"audio"
+    assert not save.exists()                                   # moved, not copied
+    assert [p.name for p in usb.iterdir()] == ["kick.flac"]    # no hidden leftovers
+
+
+def test_failed_copy_leaves_no_broken_file(save, tmp_path, monkeypatch, capsys):
+    other_disk(monkeypatch, save)
+    usb = tmp_path / "usb"
+    usb.mkdir()
+    (usb / "kick.flac").write_bytes(b"older sample")           # you agreed to replace it
+
+    def copy_then_disk_full(src, dst):
+        Path(dst).write_bytes(b"aud")                          # half the file...
+        raise OSError(28, "No space left on device")           # ...then the disk is full
+    monkeypatch.setattr(cli.shutil, "copyfile", copy_then_disk_full)
+    dialog_answers(monkeypatch, usb / "kick.flac")
+    assert cli.main(["save"]) == 1
+    assert (usb / "kick.flac").read_bytes() == b"older sample"  # untouched
+    assert [p.name for p in usb.iterdir()] == ["kick.flac"]     # partial copy removed
+    assert (tmp_path / "scatch-20261220-210000.flac").read_bytes() == b"audio"  # kept
+    assert "No space left on device" in capsys.readouterr().out
