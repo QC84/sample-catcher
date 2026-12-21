@@ -47,6 +47,14 @@ def test_silent_warning():
     assert "● RECORDING" in draw(silent_s=4.0)   # under the 5 s threshold
 
 
+def test_capture_stopped_warning():
+    text = draw(capturing=False, stopped_s=125.0,
+                stopped_reason="the computer's sound system restarted")
+    assert "NOT RECORDING" in text and "stopped recording 2 minutes ago" in text
+    assert "Why: the computer's sound system restarted." in text and "recorded before that is kept" in text
+    assert "● RECORDING" not in text
+
+
 def test_gain_verdicts():
     assert "Too quiet" in draw(peak_window=0.01)    # -40 dBFS
     assert "CLIPPING" in draw(peak_window=1.2)

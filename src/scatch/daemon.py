@@ -24,6 +24,14 @@ Level data for `scatch monitor`:
     that: current levels, how long it has been silent and the loudest peak
     of the last 10 s (gain check).
 
+When capture stops on its own:
+    parec can end without being asked: PipeWire restarted or crashed, the
+    source you named was unplugged, or the capture code hit an error. The
+    daemon then stops capturing but stays alive, so the buffer (the audio
+    right up to the failure) can still be saved. You get a notification;
+    `scatch monitor` shows NOT RECORDING; `scatch stop` ends it as usual.
+    parec is not restarted automatically.
+
 Threads in this process:
     - capture thread: reads parec's output, writes into the RingBuffer
     - main thread:    accepts socket connections
@@ -48,6 +56,7 @@ import numpy as np
 import soundfile as sf
 
 from . import ipc
+from .picker import notify
 from .ringbuffer import RingBuffer
 from .sysinfo import available_ram
 
@@ -146,6 +155,10 @@ class Daemon:
         # RAM, and the RAM limit at start only allows for one copy.
         self._save_lock = threading.Lock()
         self.first_audio = threading.Event()  # set when parec's first data arrives
+        # False once parec has ended on its own (see module docstring).
+        self.capturing = True
+        self.stopped_reason: str | None = None
+        self.stopped_at: float | None = None  # time.monotonic() of the stop
 
     # ---- capture -------------------------------------------------------
 
@@ -170,19 +183,42 @@ class Daemon:
         while time.monotonic() < deadline:
             if self.first_audio.wait(0.05):
                 return "audio"
-            if not self.running or self.parec.poll() is not None:
+            if not self.running or not self.capturing or self.parec.poll() is not None:
                 return "failed"
         return "timeout"
 
     def _capture_loop(self) -> None:
-        # Any unexpected error must stop the daemon visibly. Otherwise this
-        # thread would die alone, while the daemon keeps answering and
-        # `scatch save` saves stale audio.
+        # Any unexpected error must be visible. Otherwise this thread would
+        # die alone, and the daemon would look healthy while recording nothing.
         try:
             self._capture()
-        except Exception as exc:  # noqa: BLE001 -- log whatever it is, then stop
-            log(f"capture failed: {exc!r}; shutting down")
-            self.shutdown()
+        except Exception as exc:  # noqa: BLE001 -- log whatever it is, then stop capturing
+            self.capture_stopped("an unexpected error, described in scatch's log",
+                                 f"capture failed: {exc!r}")
+
+    def capture_stopped(self, reason: str, detail: str) -> None:
+        """Stop capturing, but keep the buffer and keep answering clients.
+
+        Exiting here (as scatch did before) would throw away the buffer,
+        which holds exactly the moments before the failure.
+        `reason` is shown to the user, so it is in plain words; `detail`
+        is the technical version, for the log.
+        """
+        # Reason and time first: a `status` request in another thread may
+        # read them as soon as `capturing` is False.
+        self.stopped_reason = reason
+        self.stopped_at = time.monotonic()
+        self.capturing = False
+        if self.parec and self.parec.poll() is None:
+            self.parec.terminate()  # after a capture error parec may still run
+        if not self.first_audio.is_set():
+            # Nothing recorded yet, so no buffer to keep. At start-up,
+            # main() reports the failure and exits.
+            log(detail)
+            return
+        log(f"{detail}. Stopped recording, the buffer is kept.")
+        notify(f"scatch stopped recording: {reason}. "
+               "What it recorded before that is kept: run `scatch save` to keep it.")
 
     def _capture(self) -> None:
         bytes_per_frame = self.channels * BYTES_PER_SAMPLE
@@ -192,8 +228,10 @@ class Daemon:
             data = stream.read1(CHUNK_FRAMES * bytes_per_frame)
             if not data:  # parec exited
                 if self.running:  # not because we asked it to (scatch stop)
-                    log("parec stopped unexpectedly (sound server restarted?); shutting down")
-                    self.shutdown()
+                    self.capture_stopped(
+                        "the computer's sound system restarted, or the audio "
+                        "device scatch was recording from was disconnected",
+                        "parec stopped unexpectedly")
                 return
             self.first_audio.set()
             data = leftover + data
@@ -268,7 +306,15 @@ class Daemon:
             "thresholds": THRESHOLDS,
             "saves": self.saves,
             "last_file": self.last_file,
+            **self.capture_state(),
         }
+
+    def capture_state(self) -> dict:
+        """Whether audio is still coming in; if not, why and since when."""
+        if self.capturing:
+            return {"capturing": True}
+        return {"capturing": False, "stopped_reason": self.stopped_reason,
+                "stopped_s": round(time.monotonic() - self.stopped_at, 1)}
 
     def snapshot_to_temp(self) -> dict:
         # acquire(blocking=False) returns False at once if a save holds the
@@ -320,7 +366,7 @@ class Daemon:
             raise
         log(f"snapshot: {len(audio) / self.rate:.1f}s -> {tmp}")
         return {"ok": True, "path": str(tmp), "dir": str(self.out_dir),
-                "format": self.fmt, "stamp": stamp}
+                "format": self.fmt, "stamp": stamp, **self.capture_state()}
 
     def clean_old_partials(self) -> None:
         """Delete temp files left behind by a crash or a killed `scatch save`.
@@ -436,7 +482,8 @@ def main(argv: list[str] | None = None) -> None:
     d.start_capture()
     state = d.wait_until_capturing()
     if state == "failed":
-        # parec's own error message is just above in the log.
+        # parec's own error message is just above in the log. Nothing has
+        # been recorded yet, so there is no buffer worth keeping: exit.
         log("parec failed to start; check --source and that PipeWire is running")
         d.shutdown()
         sys.exit(1)

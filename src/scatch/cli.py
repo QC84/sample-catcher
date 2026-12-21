@@ -49,6 +49,26 @@ def human(n: float) -> str:
     return f"{n / 1024**2:.0f} MB"
 
 
+def ago(seconds: float) -> str:
+    """How long ago, in words: "45 seconds ago", "1 minute ago", "2 hours ago"."""
+    for unit, size in (("hour", 3600), ("minute", 60)):
+        if seconds >= size:
+            n = int(seconds // size)
+            return f"{n} {unit}{'s' if n > 1 else ''} ago"
+    n = int(seconds)
+    return f"{n} second{'' if n == 1 else 's'} ago"
+
+
+def stopped_explanation(st: dict) -> str:
+    """Plain-words account of a recording that stopped on its own.
+
+    Shared by `scatch save` and `scatch start`; `scatch monitor` shows the
+    same words. `st` is the daemon's status or save reply.
+    """
+    return (f"scatch stopped recording {ago(st.get('stopped_s', 0))}.\n"
+            f"Why: {st.get('stopped_reason')}.")
+
+
 MIN_BUFFER_S = 1.0     # shorter than this can't hold anything useful
 MIN_RATE, MAX_RATE = 8000, 192000  # Hz: telephone quality to high-end studio
 MAX_RAM_SHARE = 0.5    # the buffer may use at most half of available RAM,
@@ -191,6 +211,19 @@ def describe_source(source: str) -> str:
             'To record something else, rewire the "scatch" node in qpwgraph.')
 
 
+def already_running_message() -> str:
+    """Why `scatch start` refuses, worded for the daemon's actual state."""
+    try:
+        st = ipc.request({"cmd": "status"}, timeout=2)
+    except (OSError, ValueError):
+        st = {}  # busy or starting up: the plain message fits
+    if st.get("ok") and not st.get("capturing", True):
+        return (stopped_explanation(st) + "\n"
+                "What it recorded before that is kept. To save it, run `scatch save` first. Then run `scatch stop`, "
+                "and start scatch again.")
+    return "scatch is already running (use `scatch stop` first)."
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     required = (("--buffer", args.buffer), ("--dir", args.dir), ("--format", args.format))
     missing = [flag for flag, value in required if value is None]
@@ -210,7 +243,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     # The lock, not a ping: a daemon busy encoding a save may not answer a
     # ping in time, and we must never start a second one next to it.
     if ipc.daemon_alive():
-        print("scatch is already running (use `scatch stop` first).")
+        print(already_running_message())
         return 1
     if not shutil.which("parec"):
         print("`parec` not found: sudo apt install pulseaudio-utils")
@@ -303,6 +336,12 @@ def cmd_save(args: argparse.Namespace) -> int:
         notify(f"save failed: {reply.get('error')}")
         print(f"save failed: {reply.get('error')}")
         return 1
+
+    if not reply.get("capturing", True):
+        # Capture stopped earlier (see daemon.capture_stopped): say so, so
+        # nobody wonders why the last few minutes are missing.
+        print(stopped_explanation(reply) + "\nThis sample ends at that moment.\n"
+              "To record again: `scatch stop`, then `scatch start`.")
 
     tmp = Path(reply["path"])
     fmt = reply["format"]
