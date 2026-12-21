@@ -49,9 +49,9 @@ def test_silent_warning():
 
 def test_capture_stopped_warning():
     text = draw(capturing=False, stopped_s=125.0,
-                stopped_reason="parec stopped unexpectedly")
-    assert "CAPTURE STOPPED 2m ago" in text
-    assert "parec stopped unexpectedly" in text and "buffer is kept" in text
+                stopped_reason="the computer's sound system restarted")
+    assert "NOT RECORDING" in text and "stopped recording 2 minutes ago" in text
+    assert "Why: the computer's sound system restarted." in text and "recorded before that is kept" in text
     assert "RECORDING" not in text
 
 

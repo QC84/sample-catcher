@@ -29,7 +29,7 @@ When capture stops on its own:
     source you named was unplugged, or the capture code hit an error. The
     daemon then stops capturing but stays alive, so the buffer (the audio
     right up to the failure) can still be saved. You get a notification;
-    `scatch monitor` shows CAPTURE STOPPED; `scatch stop` ends it as usual.
+    `scatch monitor` shows NOT RECORDING; `scatch stop` ends it as usual.
     parec is not restarted automatically.
 
 Threads in this process:
@@ -193,13 +193,16 @@ class Daemon:
         try:
             self._capture()
         except Exception as exc:  # noqa: BLE001 -- log whatever it is, then stop capturing
-            self.capture_stopped(f"capture failed: {exc!r}")
+            self.capture_stopped("an unexpected error, described in scatch's log",
+                                 f"capture failed: {exc!r}")
 
-    def capture_stopped(self, reason: str) -> None:
+    def capture_stopped(self, reason: str, detail: str) -> None:
         """Stop capturing, but keep the buffer and keep answering clients.
 
         Exiting here (as scatch did before) would throw away the buffer,
         which holds exactly the moments before the failure.
+        `reason` is shown to the user, so it is in plain words; `detail`
+        is the technical version, for the log.
         """
         # Reason and time first: a `status` request in another thread may
         # read them as soon as `capturing` is False.
@@ -211,12 +214,11 @@ class Daemon:
         if not self.first_audio.is_set():
             # Nothing recorded yet, so no buffer to keep. At start-up,
             # main() reports the failure and exits.
-            log(reason)
+            log(detail)
             return
-        log("capture stopped, the buffer is kept: `scatch save` keeps it, "
-            f"`scatch stop` ends scatch. Reason: {reason}")
-        notify("capture stopped: the buffer is kept. "
-               "Save it with `scatch save`, then run `scatch stop`")
+        log(f"{detail}. Stopped recording, the buffer is kept.")
+        notify(f"scatch stopped recording: {reason}. "
+               "What it recorded before that is kept: run `scatch save` to keep it.")
 
     def _capture(self) -> None:
         bytes_per_frame = self.channels * BYTES_PER_SAMPLE
@@ -226,8 +228,10 @@ class Daemon:
             data = stream.read1(CHUNK_FRAMES * bytes_per_frame)
             if not data:  # parec exited
                 if self.running:  # not because we asked it to (scatch stop)
-                    self.capture_stopped("parec stopped unexpectedly: the sound server "
-                                         "restarted, or the source was unplugged?")
+                    self.capture_stopped(
+                        "the computer's sound system restarted, or the audio "
+                        "device scatch was recording from was disconnected",
+                        "parec stopped unexpectedly")
                 return
             self.first_audio.set()
             data = leftover + data

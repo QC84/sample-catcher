@@ -25,7 +25,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from . import ipc
-from .cli import ago
+from .cli import stopped_explanation
 
 MIN_FPS, MAX_FPS = 1, 30   # above 30, terminals flicker and CPU use climbs
 FLOOR_DB = -60.0             # quieter than this is drawn as silence
@@ -66,9 +66,11 @@ def status_line(st: dict) -> Text:
     if not st.get("capturing", True):
         # parec ended on its own: nothing new arrives, the buffer is kept.
         return Text.assemble(
-            Text(f"■ CAPTURE STOPPED {ago(st['stopped_s'])}", style="bold white on red"),
-            Text(f"\nReason: {st['stopped_reason']}\n"
-                 "The buffer is kept: `scatch save` it, then `scatch stop`.", style="red"))
+            Text("■ NOT RECORDING", style="bold white on red"),
+            Text("\n" + stopped_explanation(st) + "\n"
+                 "What it recorded before that is kept: save it with `scatch save`.\n"
+                 "To record again: "
+                 "`scatch stop`, then `scatch start`.", style="red"))
     th = st["thresholds"]
     if st["silent_s"] > th["silence_after_s"]:
         return Text(f"⚠ SILENT for {st['silent_s']:.0f}s", style="bold white on red")

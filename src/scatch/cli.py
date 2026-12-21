@@ -50,12 +50,23 @@ def human(n: float) -> str:
 
 
 def ago(seconds: float) -> str:
-    """How long ago, roughly: "45s ago", "3m ago", "2h ago"."""
-    if seconds < 60:
-        return f"{int(seconds)}s ago"
-    if seconds < 3600:
-        return f"{int(seconds // 60)}m ago"
-    return f"{int(seconds // 3600)}h ago"
+    """How long ago, in words: "45 seconds ago", "1 minute ago", "2 hours ago"."""
+    for unit, size in (("hour", 3600), ("minute", 60)):
+        if seconds >= size:
+            n = int(seconds // size)
+            return f"{n} {unit}{'s' if n > 1 else ''} ago"
+    n = int(seconds)
+    return f"{n} second{'' if n == 1 else 's'} ago"
+
+
+def stopped_explanation(st: dict) -> str:
+    """Plain-words account of a recording that stopped on its own.
+
+    Shared by `scatch save` and `scatch start`; `scatch monitor` shows the
+    same words. `st` is the daemon's status or save reply.
+    """
+    return (f"scatch stopped recording {ago(st.get('stopped_s', 0))}.\n"
+            f"Why: {st.get('stopped_reason')}.")
 
 
 MIN_BUFFER_S = 1.0     # shorter than this can't hold anything useful
@@ -207,10 +218,9 @@ def already_running_message() -> str:
     except (OSError, ValueError):
         st = {}  # busy or starting up: the plain message fits
     if st.get("ok") and not st.get("capturing", True):
-        return ("scatch is still holding its buffer, but its capture stopped.\n"
-                f"Reason: {st.get('stopped_reason')}\n"
-                "Run `scatch save` if you want that audio, then `scatch stop`, "
-                "then start again.")
+        return (stopped_explanation(st) + "\n"
+                "What it recorded before that is kept. To save it, run `scatch save` first. Then run `scatch stop`, "
+                "and start scatch again.")
     return "scatch is already running (use `scatch stop` first)."
 
 
@@ -330,9 +340,8 @@ def cmd_save(args: argparse.Namespace) -> int:
     if not reply.get("capturing", True):
         # Capture stopped earlier (see daemon.capture_stopped): say so, so
         # nobody wonders why the last few minutes are missing.
-        print(f"note: capture stopped {ago(reply.get('stopped_s', 0))}, "
-              "this sample ends there.\n"
-              f"Reason: {reply.get('stopped_reason')}")
+        print(stopped_explanation(reply) + "\nThis sample ends at that moment.\n"
+              "To record again: `scatch stop`, then `scatch start`.")
 
     tmp = Path(reply["path"])
     fmt = reply["format"]

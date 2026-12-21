@@ -62,7 +62,7 @@ space for it. Leftovers from a crash are deleted the next time scatch starts.
 
 If capture stops on its own (PipeWire restarted or crashed, a source you
 named was unplugged...), scatch keeps running with the audio it had: you
-get a notification, `scatch monitor` shows **■ CAPTURE STOPPED**, and
+get a notification, `scatch monitor` shows **■ NOT RECORDING**, and
 `scatch save` still saves everything up to that moment (it prints a note
 saying so). Nothing new is recorded until you run `scatch stop`, then
 `scatch start` again; scatch doesn't restart capture by itself.
@@ -89,8 +89,8 @@ It is a sanity check, so you don't miss a sample because nothing was
 actually coming in, or the level was far too low:
 
 - **● RECORDING**, or a red **⚠ SILENT for 12s** once nothing above −60 dBFS
-  has come in for more than 5 s; or a red **■ CAPTURE STOPPED 2m ago**
-  with the reason, if capture stopped on its own (see above)
+  has come in for more than 5 s; or a red **■ NOT RECORDING**, with when
+  and why, if recording stopped on its own (see above)
 - a gain verdict on the loudest peak of the last 10 s: **Level OK**,
   **Too quiet** (below −30 dBFS) or **CLIPPING** (0 dBFS reached)
 - left/right level meters in dBFS, with a red **CLIP** flag for 2 s after a clip

@@ -65,7 +65,7 @@ def test_parec_exit_keeps_the_daemon_and_its_buffer(capsys, notifications):
     assert d.capturing is False
     assert d.buffer.snapshot()[:, 0].tolist() == pytest.approx([0.1, 0.2])
     assert "parec stopped unexpectedly" in capsys.readouterr().out
-    assert len(notifications) == 1 and "buffer is kept" in notifications[0]
+    assert len(notifications) == 1 and "recorded before that is kept" in notifications[0]
 
 
 def test_status_and_save_after_capture_stopped():
@@ -74,7 +74,8 @@ def test_status_and_save_after_capture_stopped():
     d._capture_loop()
     st = d.status()
     assert st["capturing"] is False
-    assert "parec stopped unexpectedly" in st["stopped_reason"]
+    assert "sound system restarted" in st["stopped_reason"]
+    assert "parec" not in st["stopped_reason"]     # shown to users: plain words
     assert st["stopped_s"] >= 0
     reply = d.snapshot_to_temp()                   # saving still works
     assert reply["ok"] and reply["capturing"] is False
@@ -118,7 +119,8 @@ def test_unexpected_error_stops_capture_but_not_the_daemon(monkeypatch, capsys):
     d._capture_loop()                               # must not raise
     assert d.running is True and d.capturing is False
     assert terminated                               # parec doesn't keep running for nothing
-    assert "capture failed: RuntimeError('boom')" in capsys.readouterr().out
+    assert "capture failed: RuntimeError('boom')" in capsys.readouterr().out  # log: details
+    assert "unexpected error" in d.stopped_reason                              # user: plain
 
 
 # ---- M4: don't announce a daemon whose parec just failed ----------------------
