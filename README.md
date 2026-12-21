@@ -27,6 +27,11 @@ environment for `scatch` and puts the command in `~/.local/bin`.
 
 ## Use
 
+![Terminal recording: scatch start shows how much memory it needs and asks to continue; later, scatch save writes kick.flac](demo/start-save.gif)
+
+After `scatch save`, a "Save as" window opens so you can choose the name and
+folder. It isn't visible here, because only the terminal was recorded.
+
 ```sh
 scatch start --buffer 2m --dir ~/Samples --format flac   # these three are required
 # ...listen to music...
@@ -99,6 +104,8 @@ refuses, even with `--yes`.
 
 
 ## Live view: `scatch monitor`
+
+![Terminal recording: scatch monitor shows left and right level meters moving with the music while the buffer fills up](demo/monitor.gif)
 
 Opens a view of the running scatch in your terminal, refreshed `--fps`
 times a second (required, 1 to 30: 10 is plenty, 30 is fluid). The bottom
@@ -203,3 +210,25 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # once
 
 GitHub Actions runs the same two checks on every pull request
 (`.github/workflows/ci.yml`).
+
+## Regenerate the GIFs
+
+```sh
+make demo      # records demo/start-save.gif and demo/monitor.gif
+```
+
+Do this when scatch's messages change. Stop scatch first and play some music:
+the GIFs have no sound, but the meters need something to show. They do show
+the name of your audio output and your available RAM.
+
+It needs [VHS](https://github.com/charmbracelet/vhs) version 2 or later, which
+plays the `.tape` scripts in `demo/`, and ffmpeg. This installs both, after
+adding the package source run by VHS's makers:
+
+```sh
+sudo mkdir -p /etc/apt/keyrings
+curl -fsSL https://repo.charm.sh/apt/gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/charm.gpg
+echo "deb [signed-by=/etc/apt/keyrings/charm.gpg] https://repo.charm.sh/apt/ * *" | sudo tee /etc/apt/sources.list.d/charm.list
+sudo apt update && sudo apt install vhs ffmpeg
+vhs --version   # should say 2.something
+```
