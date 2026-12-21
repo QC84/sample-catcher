@@ -140,3 +140,14 @@ def test_failed_copy_leaves_no_broken_file(save, tmp_path, monkeypatch, capsys):
     assert [p.name for p in usb.iterdir()] == ["kick.flac"]     # partial copy removed
     assert (tmp_path / "scatch-20261220-210000.flac").read_bytes() == b"audio"  # kept
     assert "No space left on device" in capsys.readouterr().out
+
+
+def test_ctrl_c_during_a_slow_copy_keeps_the_sample(save, tmp_path, monkeypatch, capsys):
+    dialog_answers(monkeypatch, tmp_path / "usb" / "kick.flac")
+
+    def ctrl_c(src, dst):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(cli, "move_into_place", ctrl_c)
+    assert cli.main(["save"]) == 1
+    assert (tmp_path / "scatch-20261220-210000.flac").read_bytes() == b"audio"
+    assert "interrupted while copying" in capsys.readouterr().out

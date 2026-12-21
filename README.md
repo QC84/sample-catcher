@@ -45,10 +45,22 @@ scatch stop
 | `-y`, `--yes` | off | Don't ask to confirm the memory use (for scripts) |
 | `--foreground` | off | Run in the terminal (Ctrl+C to stop), useful for debugging |
 
-Files are saved as 24-bit, stereo. Logs are in `$XDG_RUNTIME_DIR/scatch/daemon.log`.
+Files are saved as 24-bit, stereo.
+
+Logs are in `$XDG_RUNTIME_DIR/scatch/daemon.log` (usually
+`/run/user/<your user id>/scatch/daemon.log`). With `--foreground` they are
+printed in the terminal instead.
+
+scatch finds its running copy through that folder, which belongs to your
+desktop session. From a place without it (an ssh login, cron, `sudo`),
+scatch uses `/tmp/scatch-<your user id>` instead, so it can't see the
+scatch started on your desktop: `scatch save` there says it isn't running.
+Run scatch commands from your desktop session.
 
 What happens to a snapshot:
-- **Cancel** in the dialog (or Ctrl+C in the terminal): it is discarded.
+- **Cancel** in the dialog, or Ctrl+C before or while the dialog is open:
+  it is discarded. (Ctrl+C while the file is being copied to another disk
+  keeps it under its default name, since you had already chosen to save.)
 - **A name without extension** (`kick`): saved as `kick.flac`. If that file
   already exists, it becomes `kick-2.flac` rather than replacing it.
 - **Another disk** (e.g. a USB stick): the sample is copied there under a
@@ -58,10 +70,15 @@ What happens to a snapshot:
   writable, disk full...): it is kept in the `--dir` folder under its
   default name, `scatch-<date>-<time>.flac`, and a notification says so.
   A sample is only ever lost if you asked for it.
+- **Encoding fails** (e.g. the `--dir` disk is full): there is no file
+  yet, so nothing can be kept, and `scatch save` says why. The audio is
+  still in memory, though: free some space and run `scatch save` again.
 
 While a save is in progress, the snapshot is a hidden file
 `.scatch-*.partial.flac` in the `--dir` folder, so that folder needs free
-space for it. Leftovers from a crash are deleted the next time scatch starts.
+space for it. Leftovers (after a crash, or a `scatch save` that was killed)
+are deleted when scatch starts, if they are more than 1 hour old; younger
+ones may belong to a save whose dialog is still open.
 
 If capture stops on its own (PipeWire restarted or crashed, a source you
 named was unplugged...), scatch keeps running with the audio it had: you
@@ -143,7 +160,9 @@ scatch never records your microphone unless you name it. Left alone,
 PipeWire would record your default *input* (usually the microphone) when
 the requested source can't be found; scatch tells it not to:
 - recording an output (the default, or a `--source` ending in `.monitor`):
-  if PipeWire has to pick a target itself, it may only pick an output;
+  if PipeWire has to pick a target itself, it may only pick an output. So
+  if the output you named disappears (headphones unplugged), scatch may
+  move to another output's sound rather than stop, but never to a mic;
 - any other `--source` you name: if it is missing, or disappears later
   (a USB device unplugged), scatch stops capturing rather than record
   something else. The audio recorded until then stays in the buffer.

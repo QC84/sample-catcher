@@ -1,4 +1,5 @@
 import argparse
+from pathlib import Path
 
 import pytest
 
@@ -13,7 +14,7 @@ def plenty_of_ram(monkeypatch):
 
 
 def args(**kw) -> argparse.Namespace:
-    base = {"buffer": 120.0, "rate": 48000, "yes": False, "dir": None}
+    base = {"buffer": 120.0, "rate": 48000, "yes": False, "dir": Path("/")}
     return argparse.Namespace(**(base | kw))
 
 

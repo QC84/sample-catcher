@@ -78,13 +78,11 @@ MAX_RAM_SHARE = 0.5    # the buffer may use at most half of available RAM,
                        # because saving briefly needs a second copy of it
 
 
-def check_folder(folder: Path | None) -> bool:
+def check_folder(folder: Path) -> bool:
     """Say if the save folder will be created, so a typo doesn't go unnoticed.
 
     Returns False if the path exists but is a file (it can't be used).
     """
-    if folder is None:
-        return True
     folder = folder.expanduser().resolve()
     if folder.is_dir():
         return True
@@ -124,7 +122,11 @@ def confirm_memory(args: argparse.Namespace) -> bool:
         # No one can answer (e.g. called from a script): refuse rather than hang.
         print("Not a terminal: add --yes to start without confirmation.")
         return False
-    answer = input("Continue? [Y/n] ").strip().lower()
+    try:
+        answer = input("Continue? [Y/n] ").strip().lower()
+    except EOFError:  # Ctrl+D: no answer, so no
+        print()
+        return False
     return answer in ("", "y", "yes")
 
 
@@ -287,9 +289,12 @@ def cmd_start(args: argparse.Namespace) -> int:
         return 0
 
     # Otherwise, start the daemon as a separate Python process running daemon.py.
-    daemon_cmd = [sys.executable, "-m", "scatch.daemon", *daemon_args]
+    # --reset-log: the daemon empties the log itself, once it holds the
+    # single-instance lock. Emptying it here could wipe the log of a daemon
+    # that started a moment ago from another terminal.
+    daemon_cmd = [sys.executable, "-m", "scatch.daemon", *daemon_args, "--reset-log"]
     log_path = ipc.runtime_dir() / "daemon.log"
-    with open(log_path, "w") as log:
+    with open(log_path, "a") as log:
         # start_new_session=True detaches the daemon from this terminal, so it
         # keeps running after you close it.
         proc = subprocess.Popen(daemon_cmd, stdout=log, stderr=subprocess.STDOUT,
@@ -311,6 +316,10 @@ def cmd_start(args: argparse.Namespace) -> int:
                   f"saving to {out_dir} as {args.format}.")
             print("Run `scatch save` to keep what you just heard.")
             return 0
+    if proc.poll() is not None and ipc.daemon_alive():
+        # Ours gave up because another scatch took the lock first.
+        print(already_running_message())
+        return 1
     print(f"scatch failed to start, see {log_path}")
     return 1
 
@@ -378,6 +387,9 @@ def cmd_save(args: argparse.Namespace) -> int:
         move_into_place(tmp, target)
     except OSError as exc:  # e.g. a folder you can't write to, or a full disk
         return keep_as_default(tmp, default, f"could not save to {target}: {exc.strerror or exc}")
+    except KeyboardInterrupt:  # Ctrl+C during a slow copy: you already chose to keep it
+        print()
+        return keep_as_default(tmp, default, f"interrupted while copying to {target}")
     report_saved(target)
     return 0
 
@@ -434,7 +446,9 @@ def keep_as_default(tmp: Path, default: Path, reason: str) -> int:
     try:
         tmp.rename(kept)
     except OSError as exc:
-        message = f"{reason}. The audio is still in {tmp} ({exc.strerror or exc})"
+        message = (f"{reason}. The audio is still in the hidden file {tmp} "
+                   f"({exc.strerror or exc}). Copy it somewhere else soon: scatch "
+                   "deletes hidden temp files older than 1 hour when it starts.")
     else:
         tell_daemon_saved(kept)
         message = f"{reason}. Kept it as {kept}"
@@ -481,7 +495,12 @@ def cmd_stop(args: argparse.Namespace) -> int:
     try:
         ipc.request({"cmd": "stop"})
     except OSError:
-        print("scatch is not running.")
+        if ipc.daemon_alive():
+            # It exists but doesn't answer yet: during its first seconds it
+            # checks that audio comes in before it opens its socket.
+            print("scatch is still starting: try again in a few seconds.")
+        else:
+            print("scatch is not running.")
         return 1
     # The daemon replies first, then exits, after finishing any save in
     # progress. Wait until it is really gone (its lock is released), so that
@@ -533,6 +552,9 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         return args.func(args)
+    except KeyboardInterrupt:  # Ctrl+C anywhere else: no Python error dump
+        print("\ncancelled.")
+        return 130  # 128 + 2 (SIGINT): the shell convention for Ctrl+C
     except ipc.UnsafeDirError as exc:  # see ipc.check_private_dir
         print(exc)
         return 1

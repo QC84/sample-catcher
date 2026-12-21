@@ -68,7 +68,8 @@ SUBTYPE, SAMPLE_FORMAT_LABEL = "PCM_24", "24-bit"  # how saved files are encoded
 BLOCKS_PER_SECOND = 40  # envelope resolution: one peak per 25 ms,
                         # enough new data for `scatch monitor --fps 30`
 CLIP_HOLD_S = 2.0       # keep the CLIP flag lit this long after a clip
-CLIENT_TIMEOUT_S = 5.0  # a client must send its request within this time
+CLIENT_TIMEOUT_S = 5.0  # a client must send its whole request within this time
+LOCK_RETRY_S = 0.5      # how long a new daemon waits for the single-instance lock
 STARTUP_WAIT_S = 3.0    # how long to wait for the first audio from parec
 PARTIAL_GLOB = ".scatch-*.partial.*"  # temp files of saves in progress
 PARTIAL_MAX_AGE_S = 3600
@@ -175,7 +176,8 @@ class Daemon:
         """Before opening the socket, check that parec actually works.
 
         Returns "audio" (data is flowing), "failed" (parec exited, e.g. a
-        wrong --source) or "timeout" (parec runs but sent nothing yet).
+        wrong --source), "interrupted" (Ctrl+C or `kill` meanwhile) or
+        "timeout" (parec runs but sent nothing yet).
         Without this, `scatch start` could report success for a daemon
         whose parec died a moment later.
         """
@@ -183,7 +185,9 @@ class Daemon:
         while time.monotonic() < deadline:
             if self.first_audio.wait(0.05):
                 return "audio"
-            if not self.running or not self.capturing or self.parec.poll() is not None:
+            if not self.running:  # shutdown() was called: Ctrl+C or `kill`
+                return "interrupted"
+            if not self.capturing or self.parec.poll() is not None:
                 return "failed"
         return "timeout"
 
@@ -434,10 +438,11 @@ class Daemon:
         because of a client."""
         with conn:
             # Without a timeout, a client that connects and never sends
-            # anything would keep this thread waiting forever.
+            # anything would keep this thread waiting forever (and `serve`
+            # waits for every thread before exiting).
             conn.settimeout(CLIENT_TIMEOUT_S)
             try:
-                msg = ipc.recv_line(conn)
+                msg = ipc.recv_line(conn, total_timeout=CLIENT_TIMEOUT_S)
             except (OSError, ValueError) as exc:  # hung up, too slow, or not JSON
                 log(f"ignored a bad request: {exc!r}")
                 return
@@ -464,15 +469,30 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--dir", type=Path, required=True)
     p.add_argument("--format", choices=["flac", "wav"], default="flac")
     p.add_argument("--source", default=DEFAULT_SOURCE)
+    p.add_argument("--reset-log", action="store_true",
+                   help="empty the log (our stdout) once the lock is ours")
     a = p.parse_args(argv)
 
     # Single instance: keep the lock until this process exits (the kernel
     # then releases it). Taken before anything else, so a second daemon
     # leaves without touching the first one's socket or parec.
+    # Retry for a moment: `scatch stop` and `scatch start` check the lock by
+    # taking it for an instant, and we must not give up because of that.
     lock_fd = ipc.acquire_lock()
+    deadline = time.monotonic() + LOCK_RETRY_S
+    while lock_fd is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+        lock_fd = ipc.acquire_lock()
     if lock_fd is None:
         log("another scatch daemon is already running; exiting")
         sys.exit(1)
+    if a.reset_log:
+        # The log is ours now: start it afresh (`scatch start` opened it in
+        # append mode, so this run's lines then begin at the top).
+        try:
+            os.ftruncate(sys.stdout.fileno(), 0)
+        except (OSError, ValueError):  # not a regular file: nothing to empty
+            pass
 
     d = Daemon(a.seconds, a.rate, a.channels, a.dir, a.format, a.source)
     # Ctrl+C (foreground mode) or `kill` both lead to a clean shutdown.
@@ -487,6 +507,10 @@ def main(argv: list[str] | None = None) -> None:
         log("parec failed to start; check --source and that PipeWire is running")
         d.shutdown()
         sys.exit(1)
+    if state == "interrupted":
+        log("interrupted while starting; stopped")
+        d.shutdown()
+        sys.exit(130)
     if state == "timeout":
         log(f"no audio from parec after {STARTUP_WAIT_S:g}s; starting anyway")
     d.serve()
