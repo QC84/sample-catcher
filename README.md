@@ -51,6 +51,9 @@ What happens to a snapshot:
 - **Cancel** in the dialog (or Ctrl+C in the terminal): it is discarded.
 - **A name without extension** (`kick`): saved as `kick.flac`. If that file
   already exists, it becomes `kick-2.flac` rather than replacing it.
+- **Another disk** (e.g. a USB stick): the sample is copied there under a
+  hidden name first and renamed once complete, so a failed copy never
+  leaves a half-written file under the name you chose.
 - **Anything goes wrong** (no dialog could open, the chosen folder isn't
   writable, disk full...): it is kept in the `--dir` folder under its
   default name, `scatch-<date>-<time>.flac`, and a notification says so.
@@ -69,7 +72,8 @@ saying so). Nothing new is recorded until you run `scatch stop`, then
 
 Memory use: about 22 MB per minute of buffer (48 kHz, stereo, 32-bit float),
 so 1 hour is about 1.3 GB. `scatch start` shows the exact amount and your
-available RAM, and asks before starting. Saving briefly needs twice that,
+available RAM, and asks before starting. The whole amount is taken as soon
+as scatch starts, not gradually as the buffer fills. Saving briefly needs twice that,
 because the buffer is copied so capture can continue.
 
 Limits: the buffer must be at least 1 s, and at most half your available

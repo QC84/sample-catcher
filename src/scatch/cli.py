@@ -7,7 +7,10 @@
 """
 
 import argparse
+import errno
+import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -369,14 +372,43 @@ def cmd_save(args: argparse.Namespace) -> int:
         print("cancelled.")
         return 0
 
-    # Step 3: move the temp file into place (copies across filesystems).
+    # Step 3: move the temp file into place.
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(tmp, target)
+        move_into_place(tmp, target)
     except OSError as exc:  # e.g. a folder you can't write to, or a full disk
         return keep_as_default(tmp, default, f"could not save to {target}: {exc.strerror or exc}")
     report_saved(target)
     return 0
+
+
+def move_into_place(tmp: Path, target: Path) -> None:
+    """Move the snapshot to `target`, which ends up complete or untouched.
+
+    On the same disk a rename is instant and all-or-nothing. To another
+    disk (e.g. a USB stick) the file must be copied, and a copy can fail
+    halfway (disk full, stick pulled out). Copying straight onto `target`
+    would then leave a truncated file under the name you chose, or destroy
+    the file you agreed to replace. So we copy to a hidden name next to
+    `target` first, and only rename it once the copy is complete.
+    """
+    try:
+        os.replace(tmp, target)  # same disk: instant, all-or-nothing
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:  # EXDEV = "that's another disk"
+            raise
+    part = target.with_name(f".scatch-{secrets.token_hex(4)}.partial{target.suffix}")
+    try:
+        shutil.copyfile(tmp, part)
+        os.replace(part, target)  # same disk as `part`: all-or-nothing again
+    except BaseException:  # any error, Ctrl+C included: leave nothing behind
+        part.unlink(missing_ok=True)
+        raise
+    try:
+        tmp.unlink()
+    except OSError:
+        pass  # the sample is saved; a leftover temp file is cleaned up later
 
 
 def tell_daemon_saved(path: Path) -> None:
