@@ -52,7 +52,7 @@ def test_capture_stopped_warning():
                 stopped_reason="the computer's sound system restarted")
     assert "NOT RECORDING" in text and "stopped recording 2 minutes ago" in text
     assert "Why: the computer's sound system restarted." in text and "recorded before that is kept" in text
-    assert "RECORDING" not in text
+    assert "● RECORDING" not in text
 
 
 def test_gain_verdicts():
