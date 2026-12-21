@@ -41,3 +41,16 @@ def test_start_refused_while_daemon_alive(tmp_path, capsys):
     assert cli.main(argv) == 1
     assert "already running" in capsys.readouterr().out
     os.close(fd)
+
+
+def test_start_explains_a_daemon_whose_capture_stopped(tmp_path, monkeypatch, capsys):
+    fd = ipc.acquire_lock()
+    status = {"ok": True, "capturing": False, "stopped_s": 30.0,
+              "stopped_reason": "parec stopped unexpectedly"}
+    monkeypatch.setattr(cli.ipc, "request", lambda msg, **kw: status)
+    argv = ["start", "--buffer", "2m", "--dir", str(tmp_path), "--format", "flac", "-y"]
+    assert cli.main(argv) == 1
+    out = capsys.readouterr().out
+    assert "capture stopped (parec stopped unexpectedly)" in out
+    assert "scatch save" in out and "scatch stop" in out
+    os.close(fd)

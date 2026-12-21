@@ -60,6 +60,13 @@ While a save is in progress, the snapshot is a hidden file
 `.scatch-*.partial.flac` in the `--dir` folder, so that folder needs free
 space for it. Leftovers from a crash are deleted the next time scatch starts.
 
+If capture stops on its own (PipeWire restarted or crashed, a source you
+named was unplugged...), scatch keeps running with the audio it had: you
+get a notification, `scatch monitor` shows **■ CAPTURE STOPPED**, and
+`scatch save` still saves everything up to that moment (it prints a note
+saying so). Nothing new is recorded until you run `scatch stop`, then
+`scatch start` again; scatch doesn't restart capture by itself.
+
 Memory use: about 22 MB per minute of buffer (48 kHz, stereo, 32-bit float),
 so 1 hour is about 1.3 GB. `scatch start` shows the exact amount and your
 available RAM, and asks before starting. Saving briefly needs twice that,
@@ -82,7 +89,8 @@ It is a sanity check, so you don't miss a sample because nothing was
 actually coming in, or the level was far too low:
 
 - **● RECORDING**, or a red **⚠ SILENT for 12s** once nothing above −60 dBFS
-  has come in for more than 5 s
+  has come in for more than 5 s; or a red **■ CAPTURE STOPPED 2m ago**
+  with the reason, if capture stopped on its own (see above)
 - a gain verdict on the loudest peak of the last 10 s: **Level OK**,
   **Too quiet** (below −30 dBFS) or **CLIPPING** (0 dBFS reached)
 - left/right level meters in dBFS, with a red **CLIP** flag for 2 s after a clip
@@ -119,7 +127,8 @@ the requested source can't be found; scatch tells it not to:
 - recording an output (the default, or a `--source` ending in `.monitor`):
   if PipeWire has to pick a target itself, it may only pick an output;
 - any other `--source` you name: if it is missing, or disappears later
-  (a USB device unplugged), scatch stops rather than record something else.
+  (a USB device unplugged), scatch stops capturing rather than record
+  something else. The audio recorded until then stays in the buffer.
 
 ## How it works
 

@@ -47,6 +47,14 @@ def test_silent_warning():
     assert "● RECORDING" in draw(silent_s=4.0)   # under the 5 s threshold
 
 
+def test_capture_stopped_warning():
+    text = draw(capturing=False, stopped_s=125.0,
+                stopped_reason="parec stopped unexpectedly")
+    assert "CAPTURE STOPPED 2m ago" in text
+    assert "parec stopped unexpectedly" in text and "buffer is kept" in text
+    assert "RECORDING" not in text
+
+
 def test_gain_verdicts():
     assert "Too quiet" in draw(peak_window=0.01)    # -40 dBFS
     assert "CLIPPING" in draw(peak_window=1.2)

@@ -49,6 +49,15 @@ def human(n: float) -> str:
     return f"{n / 1024**2:.0f} MB"
 
 
+def ago(seconds: float) -> str:
+    """How long ago, roughly: "45s ago", "3m ago", "2h ago"."""
+    if seconds < 60:
+        return f"{int(seconds)}s ago"
+    if seconds < 3600:
+        return f"{int(seconds // 60)}m ago"
+    return f"{int(seconds // 3600)}h ago"
+
+
 MIN_BUFFER_S = 1.0     # shorter than this can't hold anything useful
 MIN_RATE, MAX_RATE = 8000, 192000  # Hz: telephone quality to high-end studio
 MAX_RAM_SHARE = 0.5    # the buffer may use at most half of available RAM,
@@ -191,6 +200,20 @@ def describe_source(source: str) -> str:
             'To record something else, rewire the "scatch" node in qpwgraph.')
 
 
+def already_running_message() -> str:
+    """Why `scatch start` refuses, worded for the daemon's actual state."""
+    try:
+        st = ipc.request({"cmd": "status"}, timeout=2)
+    except (OSError, ValueError):
+        st = {}  # busy or starting up: the plain message fits
+    if st.get("ok") and not st.get("capturing", True):
+        return ("scatch is still holding its buffer, but its capture stopped "
+                f"({st.get('stopped_reason')}).\n"
+                "Run `scatch save` if you want that audio, then `scatch stop`, "
+                "then start again.")
+    return "scatch is already running (use `scatch stop` first)."
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     required = (("--buffer", args.buffer), ("--dir", args.dir), ("--format", args.format))
     missing = [flag for flag, value in required if value is None]
@@ -210,7 +233,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     # The lock, not a ping: a daemon busy encoding a save may not answer a
     # ping in time, and we must never start a second one next to it.
     if ipc.daemon_alive():
-        print("scatch is already running (use `scatch stop` first).")
+        print(already_running_message())
         return 1
     if not shutil.which("parec"):
         print("`parec` not found: sudo apt install pulseaudio-utils")
@@ -303,6 +326,12 @@ def cmd_save(args: argparse.Namespace) -> int:
         notify(f"save failed: {reply.get('error')}")
         print(f"save failed: {reply.get('error')}")
         return 1
+
+    if not reply.get("capturing", True):
+        # Capture stopped earlier (see daemon.capture_stopped): say so, so
+        # nobody wonders why the last few minutes are missing.
+        print(f"note: capture stopped {ago(reply.get('stopped_s', 0))} "
+              f"({reply.get('stopped_reason')}); this sample ends there.")
 
     tmp = Path(reply["path"])
     fmt = reply["format"]

@@ -73,3 +73,21 @@ def test_kept_sample_does_not_overwrite(save, tmp_path, monkeypatch):
     assert cli.main(["save"]) == 1
     assert (tmp_path / "scatch-20261220-210000.flac").read_bytes() == b"older"
     assert (tmp_path / "scatch-20261220-210000-2.flac").read_bytes() == b"audio"
+
+
+def test_save_after_capture_stopped_says_so(save, tmp_path, monkeypatch, capsys):
+    reply = {"ok": True, "path": str(save), "dir": str(tmp_path), "format": "flac",
+             "stamp": "20261220-210000", "capturing": False, "stopped_s": 95.0,
+             "stopped_reason": "parec stopped unexpectedly"}
+    monkeypatch.setattr(cli.ipc, "request",
+                        lambda msg, **kw: reply if msg["cmd"] == "save" else {"ok": True})
+    dialog_answers(monkeypatch, tmp_path / "kick.flac")
+    assert cli.main(["save"]) == 0
+    assert "note: capture stopped 1m ago" in capsys.readouterr().out
+    assert (tmp_path / "kick.flac").read_bytes() == b"audio"   # saved as usual
+
+
+@pytest.mark.parametrize("seconds, text", [(0, "0s ago"), (59.9, "59s ago"),
+                                           (60, "1m ago"), (3599, "59m ago"), (7300, "2h ago")])
+def test_ago(seconds, text):
+    assert cli.ago(seconds) == text

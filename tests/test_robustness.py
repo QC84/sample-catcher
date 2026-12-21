@@ -5,6 +5,7 @@ import types
 
 import numpy as np
 import pytest
+import soundfile as sf
 
 from scatch import cli, daemon, ipc
 from scatch.daemon import Daemon
@@ -16,6 +17,14 @@ RATE = 48000
 @pytest.fixture(autouse=True)
 def private_runtime_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+
+
+@pytest.fixture(autouse=True)
+def notifications(monkeypatch):
+    """Record desktop notifications instead of showing them on your screen."""
+    sent: list[str] = []
+    monkeypatch.setattr(daemon, "notify", sent.append)
+    return sent
 
 
 def fake_parec(chunks: list[bytes], exit_code: int | None = None):
@@ -47,12 +56,45 @@ def test_capture_reassembles_frames_split_across_reads():
     assert d.buffer.snapshot()[:, 0].tolist() == pytest.approx([0.1, 0.2, 0.3])
 
 
-def test_parec_exit_stops_the_daemon(capsys):
+def test_parec_exit_keeps_the_daemon_and_its_buffer(capsys, notifications):
+    # E.g. PipeWire restarted: the audio before that moment must survive.
     d = make_daemon()
-    d.parec = fake_parec([frames_bytes([0.1])])
+    d.parec = fake_parec([frames_bytes([0.1, 0.2])])
     d._capture_loop()
-    assert d.running is False
+    assert d.running is True                       # still answering clients
+    assert d.capturing is False
+    assert d.buffer.snapshot()[:, 0].tolist() == pytest.approx([0.1, 0.2])
     assert "parec stopped unexpectedly" in capsys.readouterr().out
+    assert len(notifications) == 1 and "buffer is kept" in notifications[0]
+
+
+def test_status_and_save_after_capture_stopped():
+    d = make_daemon()
+    d.parec = fake_parec([frames_bytes([0.1] * 100)])
+    d._capture_loop()
+    st = d.status()
+    assert st["capturing"] is False
+    assert "parec stopped unexpectedly" in st["stopped_reason"]
+    assert st["stopped_s"] >= 0
+    reply = d.snapshot_to_temp()                   # saving still works
+    assert reply["ok"] and reply["capturing"] is False
+    assert len(sf.read(reply["path"])[0]) == 100
+
+
+def test_status_while_capturing():
+    st = make_daemon().status()
+    assert st["capturing"] is True and "stopped_reason" not in st
+
+
+def test_failure_at_start_up_is_not_notified(notifications):
+    # Before the first audio there is no buffer to keep: `scatch start`
+    # reports the failure itself, no notification needed.
+    d = make_daemon()
+    d.parec = fake_parec([], exit_code=1)
+    d._capture_loop()
+    assert d.capturing is False
+    assert d.wait_until_capturing(0.2) == "failed"
+    assert notifications == []
 
 
 def test_normal_stop_is_not_logged_as_a_failure(capsys):
@@ -61,17 +103,21 @@ def test_normal_stop_is_not_logged_as_a_failure(capsys):
     d.running = False                               # as after `scatch stop`
     d._capture_loop()
     assert "unexpectedly" not in capsys.readouterr().out
+    assert d.capturing is True                      # a requested stop isn't a failure
 
 
-def test_unexpected_error_stops_the_daemon(monkeypatch, capsys):
+def test_unexpected_error_stops_capture_but_not_the_daemon(monkeypatch, capsys):
     d = make_daemon()
+    terminated = []
     d.parec = fake_parec([frames_bytes([0.1])] * 3)
+    d.parec.terminate = lambda: terminated.append(True)
 
     def broken(frames):
         raise RuntimeError("boom")
     monkeypatch.setattr(d, "feed_envelope", broken)
     d._capture_loop()                               # must not raise
-    assert d.running is False
+    assert d.running is True and d.capturing is False
+    assert terminated                               # parec doesn't keep running for nothing
     assert "capture failed: RuntimeError('boom')" in capsys.readouterr().out
 
 
