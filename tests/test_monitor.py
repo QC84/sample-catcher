@@ -76,6 +76,24 @@ def test_scale():
     assert monitor.scale(20).plain.split("\n")[1].split() == ["-60", "-30", "0", "dBFS"]
 
 
+def test_row_above_the_meters_changes_at_every_frame():
+    # Otherwise Konsole leaves a fine line there (see refreshed_blank_row).
+    def rows(frame: int, columns: int) -> list[str]:
+        out = io.StringIO()
+        view = monitor.render(STATUS, max(30, columns - 4), frame=frame)
+        Console(file=out, width=columns).print(view)
+        return out.getvalue().splitlines()
+
+    for columns in (100, 34, 25):          # 25: narrower than the view is made for
+        first, second, third = (rows(frame, columns) for frame in range(3))
+        above = next(i for i, row in enumerate(first) if row.startswith("│ L ")) - 1
+        assert first[above] != second[above] and first == third
+        # It still looks empty, and nothing else moves.
+        assert second[above].replace("\u00a0", " ") == first[above]
+        assert first[above].strip("│ ") == ""
+        assert first[:above] + first[above + 1:] == second[:above] + second[above + 1:]
+
+
 def test_view_fits_narrow_terminals():
     for width in (30, 40, 56, 96):          # `width` as computed by run()
         for line in (monitor.meter("L", 0, 0, width - 10).plain + "  CLIP ",
