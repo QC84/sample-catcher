@@ -11,7 +11,7 @@ STATUS = {
     "ok": True, "filled_s": 75, "capacity_s": 120, "ram_bytes": 46 * 1024**2,
     "sample_format": "24-bit",
     "source": "@DEFAULT_MONITOR@", "format": "flac", "rate": 48000, "dir": "/home/q/Samples",
-    "peak": [0.5, 1.0], "clip": True, "silent_s": 0.0, "peak_window": 0.5,
+    "level_db": [-6.0, 0.0], "marker_db": [-3.0, 0.0], "clip": True, "silent_s": 0.0, "peak_window": 0.5,
     "thresholds": THRESHOLDS,
     "saves": 2, "last_file": "/home/q/Samples/kick.flac",
 }
@@ -40,6 +40,47 @@ def test_render_shows_everything():
                      "-6.0 dBFS", "default output", "Saves   2", "kick.flac",
                      "Silent: < -60 dBFS for 5 s", "Too quiet: peak < -30 dBFS over 10 s"):
         assert expected in text, expected
+
+
+def test_meter_moves_in_eighths_of_a_character():
+    # 60 characters for 60 dB: 1 dB per character.
+    assert monitor.meter("L", -50.0, -60.0, 60).plain == "L " + "█" * 10 + "·" * 50
+    assert monitor.meter("L", -49.5, -60.0, 60).plain == "L " + "█" * 10 + "▌" + "·" * 49
+    assert monitor.meter("L", -120.0, -120.0, 60).plain == "L " + "·" * 60   # silence
+
+
+def test_meter_marker():
+    assert monitor.meter("L", -50.0, -40.0, 60).plain == (
+        "L " + "█" * 10 + "·" * 10 + "│" + "·" * 39)
+    assert "│" not in monitor.meter("L", -50.0, -50.5, 60).plain   # covered by the bar
+
+
+def test_meter_never_outgrows_its_width():
+    # Float audio can go above 0 dBFS.
+    for level in (-60, -59.9, -12, -0.05, 0, 6):
+        for marker in (level, level + 3):
+            assert len(monitor.meter("L", level, marker, 46).plain) == 2 + 46
+
+
+def test_meter_colour_depends_on_the_place():
+    text = monitor.meter("L", 0.0, 0.0, 60)
+    colours = {str(span.style): text.plain[span.start:span.end] for span in text.spans}
+    assert colours == {"green": "█" * 48, "yellow": "█" * 9, "red": "█" * 3}
+
+
+def test_scale():
+    ticks, values = monitor.scale(60).plain.split("\n")
+    assert values.split() == ["-60", "-48", "-36", "-24", "-12", "0", "dBFS"]
+    assert [i - 2 for i, c in enumerate(ticks) if c == "╵"] == [0, 12, 24, 36, 48, 59]
+    # Narrow terminal: fewer values, still apart from each other.
+    assert monitor.scale(20).plain.split("\n")[1].split() == ["-60", "-30", "0", "dBFS"]
+
+
+def test_view_fits_narrow_terminals():
+    for width in (30, 40, 56, 96):          # `width` as computed by run()
+        for line in (monitor.meter("L", 0, 0, width - 10).plain + "  CLIP ",
+                     *monitor.scale(width - 10).plain.split("\n")):
+            assert len(line) <= width
 
 
 def test_silent_warning():

@@ -30,6 +30,7 @@ from .cli import stopped_explanation
 MIN_FPS, MAX_FPS = 1, 30   # above 30, terminals flicker and CPU use climbs
 FLOOR_DB = -60.0             # quieter than this is drawn as silence
 YELLOW_DB, RED_DB = -12.0, -3.0   # meter colours: green below, yellow, then red
+PARTIAL_BLOCKS = "▏▎▍▌▋▊▉"   # 1/8 to 7/8 of a character, filled from the left
 
 
 def to_db(peak: float) -> float:
@@ -37,16 +38,48 @@ def to_db(peak: float) -> float:
     return max(FLOOR_DB, 20 * math.log10(peak)) if peak > 0 else FLOOR_DB
 
 
-def meter(label: str, peak: float, width: int) -> Text:
-    db = to_db(peak)
-    filled = round((1 - db / FLOOR_DB) * width)
-    # Colour by loudness: green is comfortable, red is near clipping.
-    colour = "green" if db < YELLOW_DB else "yellow" if db < RED_DB else "red"
+def position(db: float) -> float:
+    """Where a level sits on the meter: 0.0 = left end (FLOOR_DB), 1.0 = 0 dBFS."""
+    return min(1.0, max(0.0, 1 - db / FLOOR_DB))
+
+
+def meter(label: str, level: float, marker: float, width: int) -> Text:
+    """One level bar, `width` characters long, with its peak marker.
+
+    Whole characters alone would move in steps of about 1 dB, which looks
+    jerky. The last one is therefore a partial block, one of PARTIAL_BLOCKS,
+    which makes the steps 8 times smaller.
+    """
+    full, eighths = divmod(round(position(level) * width * 8), 8)
+    bar = "█" * full + (PARTIAL_BLOCKS[eighths - 1] if eighths else "")
+    # The colour depends on the place along the bar, not on the current level:
+    # green is comfortable, red is near clipping.
+    yellow, red = (round(position(db) * width) for db in (YELLOW_DB, RED_DB))
     text = Text(f"{label} ")
-    text.append("█" * filled, style=colour)
-    text.append("·" * (width - filled), style="grey37")
-    text.append(f" {db:6.1f} dBFS" if db > FLOOR_DB else "   -inf dBFS")
+    text.append(bar[:yellow], style="green")
+    text.append(bar[yellow:red], style="yellow")
+    text.append(bar[red:], style="red")
+    rest = "·" * (width - len(bar))
+    at = min(width - 1, int(position(marker) * width)) - len(bar)
+    if marker > FLOOR_DB and at >= 0:  # otherwise the bar covers it
+        text.append(rest[:at], style="grey37")
+        text.append("│", style="bold bright_white")
+        rest = rest[at + 1:]
+    text.append(rest, style="grey37")
     return text
+
+
+def scale(width: int) -> Text:
+    """The graduation under the bars: a line of ticks, then their dBFS values."""
+    step = 12 if width >= 30 else 30  # fewer values when they would touch
+    ticks, values = [" "] * width, [" "] * width
+    for db in range(int(FLOOR_DB), 1, step):
+        at = min(width - 1, round(position(db) * width))
+        ticks[at] = "╵"
+        start = max(0, at - len(str(db)) // 2)  # centred under its tick
+        values[start:start + len(str(db))] = str(db)
+    # Two spaces: the bars start after "L " and "R ".
+    return Text(f"  {''.join(ticks)}\n  {''.join(values)} dBFS", style="grey62")
 
 
 def fill(filled: float, capacity: float) -> str:
@@ -133,8 +166,10 @@ def render(st: dict, width: int, perf: str = "") -> Panel:
         status_line(st),
         verdict(st),
         Text(""),
-        Text.assemble(meter("L", st["peak"][0], width - 20), "  ", clip),
-        meter("R", st["peak"][-1], width - 20),
+        # 10 columns are kept for "L " before the bar and " CLIP " after it.
+        Text.assemble(meter("L", st["level_db"][0], st["marker_db"][0], width - 10), " ", clip),
+        meter("R", st["level_db"][-1], st["marker_db"][-1], width - 10),
+        scale(width - 10),
         Text(""),
         Text.assemble("Buffer    ", fill_bar(st["filled_s"], st["capacity_s"],
                                             width - 12 - len(fill_text)), "  ", fill_text),
