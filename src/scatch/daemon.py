@@ -21,8 +21,8 @@ Level data for `scatch monitor`:
     capture thread also keeps an "envelope": the loudest sample of every
     25 ms block, per channel, for the last 10 s, in a second, tiny ring
     buffer (400 blocks x 2 channels). The `status` command answers from
-    that: current levels, how long it has been silent and the loudest peak
-    of the last 10 s (gain check).
+    that: meter levels (see meter_levels), how long it has been silent and
+    the loudest peak of the last 10 s (gain check).
 
 When capture stops on its own:
     parec can end without being asked: PipeWire restarted or crashed, the
@@ -68,6 +68,9 @@ SUBTYPE, SAMPLE_FORMAT_LABEL = "PCM_24", "24-bit"  # how saved files are encoded
 BLOCKS_PER_SECOND = 40  # envelope resolution: one peak per 25 ms,
                         # enough new data for `scatch monitor --fps 30`
 CLIP_HOLD_S = 2.0       # keep the CLIP flag lit this long after a clip
+# How the level meters move, like the peak meters of common DAWs:
+METER_FALL_DB_PER_S = 20.0  # they rise at once, then fall at this speed
+MARKER_HOLD_S = 0.75        # the peak marker waits this long before falling
 CLIENT_TIMEOUT_S = 5.0  # a client must send its whole request within this time
 LOCK_RETRY_S = 0.5      # how long a new daemon waits for the single-instance lock
 STARTUP_WAIT_S = 3.0    # how long to wait for the first audio from parec
@@ -89,6 +92,33 @@ SILENCE_PEAK = 10 ** (THRESHOLDS["silence_dbfs"] / 20)   # dBFS -> linear: 0.001
 def is_monitor(source: str) -> bool:
     """True for "what an output plays": the default, or any "<output>.monitor"."""
     return source == DEFAULT_SOURCE or source.endswith(".monitor")
+
+
+def meter_levels(envelope: np.ndarray, since_last: float) -> tuple[np.ndarray, np.ndarray]:
+    """Bar level and peak marker of each channel, in dBFS.
+
+    `envelope` is one peak per block and channel, oldest first; `since_last`
+    is how many seconds ago its last block arrived.
+
+    Imagine each past peak falling at a steady speed since it was heard: the
+    bar is whichever is highest now. So a loud peak shows at once, then the
+    bar slides down until something louder comes in. The marker is the same,
+    except that each peak waits MARKER_HOLD_S before it starts falling.
+
+    Nothing is remembered between calls, so the meter falls at the same speed
+    whatever the --fps, and two monitors can run at once. Counting
+    `since_last` keeps it moving between two deliveries of audio, and brings
+    it down to nothing if audio stops coming.
+    """
+    if len(envelope) == 0:
+        nothing = np.full(envelope.shape[1], -120.0)
+        return nothing, nothing
+    db = 20 * np.log10(np.maximum(envelope, 1e-6))  # 1e-6 = -120 dBFS: log(0) is an error
+    age = np.arange(len(db))[::-1] / BLOCKS_PER_SECOND + since_last
+    age = age[:, None]  # one column, so it applies to every channel
+    level = (db - METER_FALL_DB_PER_S * age).max(axis=0)
+    marker = (db - METER_FALL_DB_PER_S * np.maximum(age - MARKER_HOLD_S, 0)).max(axis=0)
+    return level, marker
 
 
 def parec_cmd(source: str, rate: int, channels: int) -> list[str]:
@@ -148,6 +178,7 @@ class Daemon:
         # Only as long as the gain check window: nothing reads further back.
         self.envelope = RingBuffer(THRESHOLDS["window_s"] * BLOCKS_PER_SECOND, channels)
         self._pending = np.zeros((0, channels), dtype=np.float32)
+        self.last_block = time.monotonic()   # when the envelope last grew
         self.last_clip = float("-inf")   # time.monotonic() of the last clip
         self.last_signal = time.monotonic()  # ...of the last non-silent block
         self.saves = 0
@@ -257,6 +288,7 @@ class Daemon:
             # (n_blocks, block, channels) -> loudest absolute value per block.
             peaks = np.abs(pending[:usable]).reshape(-1, self.block, self.channels).max(axis=1)
             self.envelope.write(peaks)
+            self.last_block = time.monotonic()
             # Float audio can go above 1.0 (0 dBFS); a file can't: that's a clip.
             if (peaks >= 1.0).any():
                 self.last_clip = time.monotonic()
@@ -287,9 +319,7 @@ class Daemon:
         """Everything `scatch monitor` draws, cheap enough to ask 30x/second."""
         env = self.envelope.snapshot()                 # oldest -> newest
         loudest = env.max(axis=1) if len(env) else np.zeros(0, np.float32)
-        # Level meters: loudest sample of the last ~100 ms (4 blocks).
-        recent = env[-(BLOCKS_PER_SECOND // 10):]
-        peak = recent.max(axis=0) if len(env) else np.zeros(self.channels)
+        level, marker = meter_levels(env, time.monotonic() - self.last_block)
         # Gain check: loudest peak over the last 10 s, L and R together.
         window = loudest[-THRESHOLDS["window_s"] * BLOCKS_PER_SECOND:]
         peak_window = float(window.max()) if len(window) else 0.0
@@ -303,7 +333,8 @@ class Daemon:
             "rate": self.rate,
             "sample_format": SAMPLE_FORMAT_LABEL,
             "dir": str(self.out_dir),
-            "peak": [round(float(x), 5) for x in peak],
+            "level_db": [round(float(x), 2) for x in level],
+            "marker_db": [round(float(x), 2) for x in marker],
             "clip": time.monotonic() - self.last_clip < CLIP_HOLD_S,
             "silent_s": round(time.monotonic() - self.last_signal, 1),
             "peak_window": round(peak_window, 5),

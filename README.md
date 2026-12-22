@@ -122,7 +122,10 @@ actually coming in, or the level was far too low:
   and why, if recording stopped on its own (see above)
 - a gain verdict on the loudest peak of the last 10 s: **Level OK**,
   **Too quiet** (below −30 dBFS) or **CLIPPING** (0 dBFS reached)
-- left/right level meters in dBFS, with a red **CLIP** flag for 2 s after a clip
+- left/right level meters on a dBFS scale, moving like the peak meters of a
+  DAW: up at once, then down at 20 dB per second. The white marker shows the
+  latest peak: it waits 0.75 s, then falls too. A red **CLIP** flag stays for
+  2 s after a clip
 - buffer fill as a bar and `45/3600s (1%)`
 - source, format, RAM, folder, number of saves and the last saved file
 - the thresholds above, so you always know what the warnings mean

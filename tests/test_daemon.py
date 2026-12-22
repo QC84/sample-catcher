@@ -86,11 +86,49 @@ def test_status_reports_fill_and_peaks():
 
     st = d.status()
     assert st["filled_s"] == 0.5 and st["capacity_s"] == 2.0
-    assert st["peak"][0] == pytest.approx(0.5, abs=1e-3)
-    assert st["peak"][1] == pytest.approx(0.125, abs=1e-3)
+    assert st["marker_db"] == pytest.approx([-6.02, -18.06], abs=0.02)
+    assert st["level_db"] == pytest.approx([-6.02, -18.06], abs=1)  # already falling
     assert st["peak_window"] == pytest.approx(0.5, abs=1e-3)
     assert st["clip"] is False
     assert st["silent_s"] < 1
+
+
+def test_meter_rises_at_once_then_falls_steadily():
+    # One block at 0 dBFS on the left, -20 dBFS on the right.
+    hit = np.array([[1.0, 0.1]], dtype=np.float32)
+    for since, level, marker in [
+        (0.0, 0, 0),
+        (0.5, -10, 0),      # the bar falls 20 dB per second, the marker waits...
+        (0.75, -15, 0),
+        (1.75, -35, -20),   # ...0.75 s, then falls at the same speed
+    ]:
+        got_level, got_marker = daemon.meter_levels(hit, since)
+        assert got_level == pytest.approx([level, level - 20], abs=0.01)
+        assert got_marker == pytest.approx([marker, marker - 20], abs=0.01)
+
+
+def test_meter_does_not_jump_when_audio_arrives():
+    # 50 ms after a hit, two silent blocks (50 ms) arrive: same level.
+    hit = np.ones((1, 2), dtype=np.float32)
+    longer = np.concatenate((hit, np.zeros((2, 2), dtype=np.float32)))
+    before, after = daemon.meter_levels(hit, 0.05), daemon.meter_levels(longer, 0.0)
+    assert before[0] == pytest.approx(after[0]) and before[1] == pytest.approx(after[1])
+
+
+def test_meter_shows_the_louder_of_old_and_new():
+    # A quiet hit right after a loud one doesn't pull the bar down.
+    env = np.array([[1.0, 1.0], [0.01, 0.01]], dtype=np.float32)
+    assert daemon.meter_levels(env, 0.0)[0] == pytest.approx([-0.5, -0.5], abs=0.01)
+
+
+def test_meter_empties_when_audio_stops_coming(monkeypatch):
+    d = Daemon(1.0, RATE, 2, ipc.runtime_dir(), "flac", "unused")
+    assert max(d.status()["level_db"]) <= -60            # nothing heard yet
+    d.feed_envelope(np.full((d.block, 2), 1.0, dtype=np.float32))
+    later = time.monotonic() + 4
+    monkeypatch.setattr(time, "monotonic", lambda: later)
+    st = d.status()
+    assert max(st["level_db"] + st["marker_db"]) <= -60
 
 
 def test_silence_is_timed(monkeypatch):
