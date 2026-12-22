@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from scatch import cli
+from scatch import cli, picker
 from scatch.picker import PickerError
 
 
@@ -151,3 +151,73 @@ def test_ctrl_c_during_a_slow_copy_keeps_the_sample(save, tmp_path, monkeypatch,
     assert cli.main(["save"]) == 1
     assert (tmp_path / "scatch-20261220-210000.flac").read_bytes() == b"audio"
     assert "interrupted while copying" in capsys.readouterr().out
+
+
+# ---- save --quick ----------------------------------------------------------
+
+@pytest.fixture
+def notes(save, monkeypatch):
+    """Notifications sent; with --quick they are the only thing the user sees."""
+    sent = []
+    monkeypatch.setattr(cli, "notify", sent.append)
+    dialog_answers(monkeypatch, AssertionError("--quick must not open a dialog"))
+    return sent
+
+
+def test_quick_saves_under_the_default_name(save, notes, tmp_path):
+    assert cli.main(["save", "--quick"]) == 0
+    assert (tmp_path / "scatch-20261220-210000.flac").read_bytes() == b"audio"
+    assert not save.exists()
+    assert notes == ["saved scatch-20261220-210000.flac"]
+
+
+def test_quick_does_not_overwrite(save, notes, tmp_path):
+    existing = tmp_path / "scatch-20261220-210000.flac"
+    existing.write_bytes(b"older")
+    assert cli.main(["save", "--quick"]) == 0
+    assert existing.read_bytes() == b"older"
+    assert (tmp_path / "scatch-20261220-210000-2.flac").read_bytes() == b"audio"
+    assert notes == ["saved scatch-20261220-210000-2.flac"]
+
+
+def test_quick_notifies_that_recording_had_stopped(save, notes, tmp_path, monkeypatch):
+    reply = {"ok": True, "path": str(save), "dir": str(tmp_path), "format": "flac",
+             "stamp": "20261220-210000", "capturing": False,
+             "stopped_reason": "the computer's sound system restarted", "stopped_s": 1200}
+    monkeypatch.setattr(cli.ipc, "request", lambda msg, **kw: reply)
+    assert cli.main(["save", "--quick"]) == 0
+    assert "stopped recording 20 minutes ago" in notes[0]
+    assert notes[1] == "saved scatch-20261220-210000.flac"
+
+
+def test_quick_notifies_when_not_running(notes, monkeypatch):
+    def refuse(msg, **kw):
+        raise ConnectionRefusedError
+    monkeypatch.setattr(cli.ipc, "request", refuse)
+    assert cli.main(["save", "--quick"]) == 1
+    assert "not running" in notes[0]
+
+
+def test_quick_notifies_unexpected_temp_file(save, notes, tmp_path, monkeypatch):
+    reply = {"ok": True, "path": str(tmp_path / "mine.flac"), "dir": str(tmp_path),
+             "format": "flac", "stamp": "20261220-210000"}
+    monkeypatch.setattr(cli.ipc, "request", lambda msg, **kw: reply)
+    assert cli.main(["save", "--quick"]) == 1
+    assert "unexpected temp file" in notes[0]
+
+
+def test_quick_notifies_unsafe_runtime_folder(notes, monkeypatch):
+    def refuse(msg, **kw):
+        raise cli.ipc.UnsafeDirError("not a private folder")
+    monkeypatch.setattr(cli.ipc, "request", refuse)
+    assert cli.main(["save", "--quick"]) == 1
+    assert notes == ["save failed: not a private folder"]
+
+
+def test_notifications_are_signed_scatch(monkeypatch):
+    """KDE Connect lists senders by app name."""
+    calls = []
+    monkeypatch.setattr(picker.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.setattr(picker.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+    picker.notify("saved kick.flac")
+    assert calls == [["notify-send", "--app-name=scatch", "scatch", "saved kick.flac"]]
