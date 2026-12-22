@@ -435,20 +435,15 @@ def tell_daemon_saved(path: Path) -> None:
         pass
 
 
-def short_folder(folder: Path) -> str:
-    """The folder as shown in notifications: "~/Samples", not "/home/you/Samples"."""
+def short_path(path: Path) -> str:
+    """The path as shown in notifications: "~/Samples/kick.flac" if it is in your home."""
     home = Path.home()
-    if folder == home:
-        return "~"
-    if folder.is_relative_to(home):
-        return f"~/{folder.relative_to(home)}"
-    return str(folder)
+    return f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)
 
 
 def report_saved(path: Path) -> None:
     tell_daemon_saved(path)
-    # Folder first: a phone may cut off the end of a long notification.
-    notify(f"saved in {short_folder(path.parent)}: {path.name}")
+    notify(f"Saved: {short_path(path)}")
     print(f"saved {path}")
 
 
