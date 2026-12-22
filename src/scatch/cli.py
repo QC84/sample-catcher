@@ -435,9 +435,15 @@ def tell_daemon_saved(path: Path) -> None:
         pass
 
 
+def short_path(path: Path) -> str:
+    """The path as shown in notifications: "~/Samples/kick.flac" if it is in your home."""
+    home = Path.home()
+    return f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)
+
+
 def report_saved(path: Path) -> None:
     tell_daemon_saved(path)
-    notify(f"saved {path.name}")
+    notify(f"Saved: {short_path(path)}")
     print(f"saved {path}")
 
 

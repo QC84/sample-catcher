@@ -135,8 +135,8 @@ it as often as you like. It keeps updating while a save is being encoded.
 
 `scatch save --quick` opens no dialog: it saves straight into the `--dir`
 folder as `scatch-<date>-<time>.flac` (or `.wav`), and a notification says how
-it went. An existing file is never replaced: the new one gets `-2` added to
-its name.
+it went and where the file is. An existing file is never replaced: the new one
+gets `-2` added to its name.
 
 That makes it usable from your phone with
 [KDE Connect](https://kdeconnect.kde.org/), once phone and computer are paired:
