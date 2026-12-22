@@ -36,6 +36,7 @@ folder. It isn't visible here, because only the terminal was recorded.
 scatch start --buffer 2m --dir ~/Samples --format flac   # these three are required
 # ...listen to music...
 scatch save    # keep what you just heard
+scatch save --quick   # same, without the dialog, see "Save from your phone"
 scatch monitor --fps 10   # live view (optional), see below
 scatch stop
 ```
@@ -43,7 +44,7 @@ scatch stop
 | Option | Default | Meaning |
 |---|---|---|
 | `--buffer` | required | How much audio to keep: `45s`, `2m`, `1m30s`, `1h` |
-| `--dir` | required | Folder the save dialog opens in. If it doesn't exist, `scatch start` says so before asking to continue, then creates it |
+| `--dir` | required | Folder the save dialog opens in, and where `scatch save --quick` saves. If it doesn't exist, `scatch start` says so before asking to continue, then creates it |
 | `--format` | required | `flac` (lossless, about half the size) or `wav` |
 | `--rate` | `48000` | Sample rate in Hz, 8000 to 192000 |
 | `--source` | `@DEFAULT_MONITOR@` | What to record. The default is "what you hear on your default output". Another name must exist (`pactl list short sources`): scatch refuses unknown names |
@@ -129,6 +130,32 @@ actually coming in, or the level was far too low:
 It takes over the terminal like `htop` does, and your previous output comes
 back when you close it. `q` or Ctrl+C closes the view only; capture keeps running. You can open and close
 it as often as you like. It keeps updating while a save is being encoded.
+
+## Save from your phone (KDE Connect)
+
+`scatch save --quick` opens no dialog: it saves straight into the `--dir`
+folder as `scatch-<date>-<time>.flac` (or `.wav`), and a notification says how
+it went. An existing file is never replaced: the new one gets `-2` added to
+its name.
+
+That makes it usable from your phone with
+[KDE Connect](https://kdeconnect.kde.org/), once phone and computer are paired:
+
+1. On the computer, open KDE Connect's settings and select your phone.
+2. Enable **Run commands**, open its settings and add a command. Name: what you
+   like, e.g. `Save sample`. Command:
+   ```sh
+   ~/.local/bin/scatch save --quick
+   ```
+   The full path matters: KDE Connect may not look in `~/.local/bin`.
+3. To see the result on your phone, enable **Send notifications** too (it is
+   off by default). It forwards every app's notifications; once scatch has
+   shown one, you can untick the others in its settings. On the phone, KDE
+   Connect must be allowed to receive notifications.
+4. On the phone, open KDE Connect, then **Run command**, and tap `Save sample`.
+
+Start scatch on the computer first. If it isn't running, the notification
+says so.
 
 ## Choosing what to record (qpwgraph)
 

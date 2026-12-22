@@ -100,7 +100,9 @@ def notify(message: str) -> None:
     """Show a desktop notification if notify-send exists (silent otherwise).
 
     `scatch save` may be run without a visible terminal (from a launcher, a
-    script...), so notifications make sure the result is always seen.
+    script, your phone...), so notifications make sure the result is always
+    seen. --app-name: who the notification is from. KDE Connect lists senders
+    by that name, so you can forward only scatch's to your phone.
     """
     if shutil.which("notify-send"):
-        subprocess.run(["notify-send", "scatch", message], check=False)
+        subprocess.run(["notify-send", "--app-name=scatch", "scatch", message], check=False)

@@ -2,6 +2,7 @@
 
     scatch start --buffer 2m --dir ~/Samples --format flac
     scatch save      # keep what you just heard
+    scatch save --quick   # same, without the dialog (e.g. from your phone)
     scatch monitor --fps 10   # live view; q or Ctrl+C closes it, capture continues
     scatch stop
 """
@@ -352,23 +353,27 @@ def cmd_save(args: argparse.Namespace) -> int:
     if not reply.get("capturing", True):
         # Capture stopped earlier (see daemon.capture_stopped): say so, so
         # nobody wonders why the last few minutes are missing.
-        print(stopped_explanation(reply) + "\nThis sample ends at that moment.\n"
-              "To record again: `scatch stop`, then `scatch start`.")
+        warning = (stopped_explanation(reply) + "\nThis sample ends at that moment.\n"
+                   "To record again: `scatch stop`, then `scatch start`.")
+        print(warning)
+        if args.quick:  # probably no terminal to read it in
+            notify(warning)
 
     tmp = Path(reply["path"])
     fmt = reply["format"]
     # We will move or delete this file, so make sure it is a scatch temp
     # file in the save folder, whatever the socket said.
     if tmp.parent != Path(reply["dir"]) or not fnmatch(tmp.name, ".scatch-*.partial.*"):
+        notify(f"save failed: unexpected temp file {tmp}")
         print(f"save failed: unexpected temp file {tmp}")
         return 1
     default = free_path(Path(reply["dir"]) / f"scatch-{reply['stamp']}.{fmt}")
 
-    # Step 2: let the user choose where to put it.
+    # Step 2: let the user choose where to put it (--quick: the default name).
     # Rule from here on: the sample is only thrown away if the user said so
     # (Cancel, Ctrl+C). Any failure keeps it under its default name.
     try:
-        target = ask_save_path(default, fmt)
+        target = default if args.quick else ask_save_path(default, fmt)
     except PickerError as exc:
         return keep_as_default(tmp, default, str(exc))
     except KeyboardInterrupt:  # Ctrl+C while the dialog is open = cancel
@@ -529,8 +534,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--buffer", type=parse_duration,
                    help="REQUIRED. How much audio to keep, e.g. 30s, 2m, 1m30s")
     s.add_argument("--dir", type=Path,
-                   help="REQUIRED. Folder the save dialog opens in "
-                        "(created after you confirm, if missing)")
+                   help="REQUIRED. Folder the save dialog opens in, and where "
+                        "`scatch save --quick` saves (created after you confirm, if missing)")
     s.add_argument("--format", choices=["flac", "wav"],
                    help="REQUIRED. flac (lossless, about half the size) or wav")
     s.add_argument("--rate", type=int, default=48000, help="sample rate in Hz, 8000 to 192000 (default 48000)")
@@ -542,7 +547,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="run in this terminal instead of the background")
     s.set_defaults(func=cmd_start)
 
-    sub.add_parser("save", help="save the buffer (opens a file picker)").set_defaults(func=cmd_save)
+    sv = sub.add_parser("save", help="save the buffer (opens a file picker, unless --quick)")
+    sv.add_argument("--quick", action="store_true",
+                    help="no dialog: save in the --dir folder under the default name")
+    sv.set_defaults(func=cmd_save)
     m = sub.add_parser("monitor", help="live view of the buffer and levels (q or Ctrl+C closes it)")
     m.add_argument("--fps", type=int,
                    help="REQUIRED. Refreshes per second, 1 to 30")
@@ -556,6 +564,8 @@ def main(argv: list[str] | None = None) -> int:
         print("\ncancelled.")
         return 130  # 128 + 2 (SIGINT): the shell convention for Ctrl+C
     except ipc.UnsafeDirError as exc:  # see ipc.check_private_dir
+        if args.command == "save":  # may run without a terminal
+            notify(f"save failed: {exc}")
         print(exc)
         return 1
 
