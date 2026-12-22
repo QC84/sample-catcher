@@ -73,4 +73,4 @@ Pick the ones that fit the change:
 ## Quentin's test machine
 
 Debian 13, KDE Plasma on Wayland, kdialog and zenity installed. Its `gh` is old:
-`gh pr view N` fails, so use `gh pr view N --json title,state,body`.
+`gh pr view N` fails, with `--json` too, so use `gh pr view N --web`.
