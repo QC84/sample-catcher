@@ -134,6 +134,11 @@ It takes over the terminal like `htop` does, and your previous output comes
 back when you close it. `q` or Ctrl+C closes the view only; capture keeps running. You can open and close
 it as often as you like. It keeps updating while a save is being encoded.
 
+With a fractional display scale (such as 125%), Konsole can leave a fine line
+above the meters. scatch works around it by redrawing the empty row above them
+at every frame. If you still see such a line, it comes from the terminal and
+doesn't affect the recording.
+
 ## Save from your phone (KDE Connect)
 
 `scatch save --quick` opens no dialog: it saves straight into the `--dir`

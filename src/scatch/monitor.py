@@ -8,6 +8,7 @@ Drawing uses `rich`: `Live` repaints a block of the terminal in place,
 `Text` is a string where each piece can have its own colour.
 """
 
+import itertools
 import math
 import os
 import select
@@ -67,6 +68,23 @@ def meter(label: str, level: float, marker: float, width: int) -> Text:
         rest = rest[at + 1:]
     text.append(rest, style="grey37")
     return text
+
+
+def refreshed_blank_row(frame: int, width: int) -> Text:
+    """The empty row above the bars. Workaround for a Konsole display bug.
+
+    With a fractional display scale (such as 125%), Konsole draws the bar
+    characters slightly too tall, into the row above. It only redraws rows
+    whose content changed, so an empty row would keep that fine line on
+    screen. Alternating normal and non-breaking spaces looks the same, but
+    changes the row at every frame, so Konsole redraws it and the line goes.
+
+    Only the row above L needs this: the one above R is the L bar itself.
+    Drawing the bar as coloured background instead was tried: the partial
+    block at its end still left the line.
+    """
+    # no_wrap + crop: always one row, even in a terminal narrower than `width`.
+    return Text(" \u00a0"[frame % 2] * width, no_wrap=True, overflow="crop")
 
 
 def scale(width: int) -> Text:
@@ -156,7 +174,7 @@ class CpuMeter:
             self._frames, self._wall, self._cpu = 0, wall, cpu
 
 
-def render(st: dict, width: int, perf: str = "") -> Panel:
+def render(st: dict, width: int, perf: str = "", frame: int = 0) -> Panel:
     # What scatch was started with; rewiring in qpwgraph isn't reflected.
     source = ("default output" if st["source"] == ipc.DEFAULT_SOURCE
               else st["source"]) + ', node "scatch"'
@@ -165,7 +183,7 @@ def render(st: dict, width: int, perf: str = "") -> Panel:
     lines = [
         status_line(st),
         verdict(st),
-        Text(""),
+        refreshed_blank_row(frame, width),
         # 10 columns are kept for "L " before the bar and " CLIP " after it.
         Text.assemble(meter("L", st["level_db"][0], st["marker_db"][0], width - 10), " ", clip),
         meter("R", st["level_db"][-1], st["marker_db"][-1], width - 10),
@@ -241,7 +259,7 @@ def run(fps: int) -> int:
                 Live(console=console, screen=True, auto_refresh=False) as live:
             next_frame = time.monotonic()
             meter = CpuMeter()
-            while True:
+            for frame in itertools.count():  # 0, 1, 2... until you quit
                 # Panel border + padding take 4 columns.
                 width = max(30, console.width - 4)
                 try:
@@ -254,7 +272,7 @@ def run(fps: int) -> int:
                     live.stop()
                     console.print(f"scatch error: {st.get('error')}")
                     return 1
-                live.update(render(st, width, meter.text), refresh=True)
+                live.update(render(st, width, meter.text, frame), refresh=True)
                 meter.frame()
                 # Wait until the next frame is due, minus the time spent
                 # asking and drawing, so the rate stays at `fps`.
