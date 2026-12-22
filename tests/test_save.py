@@ -168,7 +168,7 @@ def test_quick_saves_under_the_default_name(save, notes, tmp_path):
     assert cli.main(["save", "--quick"]) == 0
     assert (tmp_path / "scatch-20261220-210000.flac").read_bytes() == b"audio"
     assert not save.exists()
-    assert notes == ["saved scatch-20261220-210000.flac"]
+    assert notes == [f"saved in {tmp_path}: scatch-20261220-210000.flac"]
 
 
 def test_quick_does_not_overwrite(save, notes, tmp_path):
@@ -177,7 +177,7 @@ def test_quick_does_not_overwrite(save, notes, tmp_path):
     assert cli.main(["save", "--quick"]) == 0
     assert existing.read_bytes() == b"older"
     assert (tmp_path / "scatch-20261220-210000-2.flac").read_bytes() == b"audio"
-    assert notes == ["saved scatch-20261220-210000-2.flac"]
+    assert notes == [f"saved in {tmp_path}: scatch-20261220-210000-2.flac"]
 
 
 def test_quick_notifies_that_recording_had_stopped(save, notes, tmp_path, monkeypatch):
@@ -187,7 +187,7 @@ def test_quick_notifies_that_recording_had_stopped(save, notes, tmp_path, monkey
     monkeypatch.setattr(cli.ipc, "request", lambda msg, **kw: reply)
     assert cli.main(["save", "--quick"]) == 0
     assert "stopped recording 20 minutes ago" in notes[0]
-    assert notes[1] == "saved scatch-20261220-210000.flac"
+    assert notes[1] == f"saved in {tmp_path}: scatch-20261220-210000.flac"
 
 
 def test_quick_notifies_when_not_running(notes, monkeypatch):
@@ -221,3 +221,23 @@ def test_notifications_are_signed_scatch(monkeypatch):
     monkeypatch.setattr(picker.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
     picker.notify("saved kick.flac")
     assert calls == [["notify-send", "--app-name=scatch", "scatch", "saved kick.flac"]]
+
+
+@pytest.mark.parametrize("folder, shown", [
+    ("/home/me/Samples/drums", "~/Samples/drums"),
+    ("/home/me", "~"),
+    ("/home/melanie/Samples", "/home/melanie/Samples"),  # not inside /home/me
+    ("/media/me/USB", "/media/me/USB"),
+])
+def test_short_folder(folder, shown, monkeypatch):
+    monkeypatch.setenv("HOME", "/home/me")
+    assert cli.short_folder(Path(folder)) == shown
+
+
+def test_notification_shows_the_folder_chosen_in_the_dialog(save, tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr(cli, "notify", sent.append)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    dialog_answers(monkeypatch, tmp_path / "drums" / "kick.flac")
+    assert cli.main(["save"]) == 0
+    assert sent == ["saved in ~/drums: kick.flac"]
