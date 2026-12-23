@@ -4,6 +4,9 @@ Keeps the last few minutes of whatever your computer is playing in memory.
 When you hear something worth keeping, run `scatch save`: the audio is frozen
 instantly and a "Save as" dialog lets you name it.
 
+Its companion, [scarve](https://github.com/QC84/sample-carver), then cuts your
+recordings into samples, and saves them with a name and tags.
+
 Made for Debian 13 with PipeWire (the default). Tested on KDE Plasma with
 Wayland; X11 and other desktops should work but are untested.
 
