@@ -241,17 +241,17 @@ didn't know the language, that was only a very brief overview.
 
 **Claude** proposed designs, wrote the changes and audited the code twice.
 
-### Two full audits, each in a fresh context window
+### Two audits, each in a fresh context window
 
-Claude read the whole repo again **without the conversation in which the code
-was written**, so it had to judge the code itself, not its memory of why it was
-written that way. Each audit ranked its findings by severity.
+Claude read the code again **without the conversation in which it was written**,
+so it had to judge the code itself, not its memory of why it was written that
+way. Each audit ranked its findings by severity.
 
-1. The first found, among others, a crash during slow saves. Its findings were
+1. The first covered the whole repo. It found, among others, a crash during slow saves. Its findings were
    handled in pull requests 4 to 8.
-2. The second checked those fixes and looked for new bugs. It found that the
-   whole buffer was lost if the sound system restarted. Its findings were
-   handled in pull requests 9 to 11.
+2. The second focused on the code changed since then, starting from the first
+   report and the project notes. It found that the whole buffer was lost if the
+   sound system restarted. Its findings were handled in pull requests 9 to 11.
 
 ### Rules and limits
 
