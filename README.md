@@ -239,10 +239,21 @@ Claude's proposals, tested on his own computer, recorded the demo GIFs and
 merged every pull request. He looked at the diff most of the time. Where he
 didn't know the language, that was only a very brief overview.
 
-**Claude** proposed designs, wrote the changes and audited the code twice. Both
-audits were done in a fresh context window: Claude started from the repo,
-without the conversation in which the code was written. The first found a crash
-and the second found a way to lose the whole buffer. Both are fixed.
+**Claude** proposed designs, wrote the changes and audited the code twice.
+
+### Two full audits, each in a fresh context window
+
+Claude read the whole repo again **without the conversation in which the code
+was written**, so it had to judge the code itself, not its memory of why it was
+written that way. Each audit ranked its findings by severity.
+
+1. The first found, among others, a crash during slow saves. Its findings were
+   handled in pull requests 4 to 8.
+2. The second checked those fixes and looked for new bugs. It found that the
+   whole buffer was lost if the sound system restarted. Its findings were
+   handled in pull requests 9 to 11.
+
+### Rules and limits
 
 **The rules Claude works under**
 - Describe each pull request first, and open it only after Quentin says "go".
@@ -256,8 +267,9 @@ Lint and tests also run on GitHub for every pull request.
 
 **The limits**
 - These rules are instructions, not technical locks.
-- Claude also wrote the tests, and the audits were done by the same AI. No
-  independent person has reviewed the code.
+- Claude also wrote the tests. A fresh context window is not a different
+  reviewer: the audits were done by the same AI, and nobody other than Quentin
+  has reviewed the code.
 - Claude's fixes have caused new bugs. One made the volume keys stop the
   recording; testing by hand caught it.
 - The automated tests use simulated audio. Real audio was only tested by hand,
