@@ -301,7 +301,7 @@ Found a bug? Check here first: the last two columns are the likeliest places.
 
 ## Not in v1
 
-Tags, autostart at login.
+Autostart at login.
 
 ## Run the tests
 
