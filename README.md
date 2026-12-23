@@ -4,7 +4,14 @@ Keeps the last few minutes of whatever your computer is playing in memory.
 When you hear something worth keeping, run `scatch save`: the audio is frozen
 instantly and a "Save as" dialog lets you name it.
 
-Works on Debian 13 with PipeWire (the default), under both X11 and Wayland.
+Its companion, [scarve](https://github.com/QC84/sample-carver), then cuts your
+recordings into samples, and saves them with a name and tags.
+
+Made for Debian 13 with PipeWire (the default). Tested on KDE Plasma with
+Wayland; X11 and other desktops should work but are untested.
+
+Written by an AI (Claude), directed and tested by a human: see
+[How AI was used](#how-ai-was-used).
 
 ## Install (Debian 13)
 
@@ -225,9 +232,79 @@ system releases that lock automatically when it exits, even after a crash.
 
 The code in `src/scatch/` is commented for learning; start with `__init__.py`.
 
+## How AI was used
+
+Claude, Anthropic's AI model, wrote almost all of scatch: the code, the tests
+and the docs. Quentin directed the work and is responsible for what gets merged.
+
+**Quentin** had the idea, decided how scatch should behave, accepted or rejected
+Claude's proposals, tested on his own computer, recorded the demo GIFs and
+merged every pull request. He looked at the diff most of the time. Where he
+didn't know the language, that was only a very brief overview.
+
+**Claude** proposed designs, wrote the changes and audited the code twice.
+
+### Two audits, each in a fresh context window
+
+Claude read the code again **without the conversation in which it was written**,
+so it had to judge the code itself, not its memory of why it was written that
+way. Each audit ranked its findings by severity.
+
+1. The first covered the whole repo. It found, among others, a crash during slow saves. Its findings were
+   handled in pull requests 4 to 8.
+2. The second focused on the code changed since then, starting from the first
+   report and the project notes. It found that the whole buffer was lost if the
+   sound system restarted. Its findings were handled in pull requests 9 to 11.
+
+### Rules and limits
+
+**The rules Claude works under**
+- Describe each pull request first, and open it only after Quentin says "go".
+- Never merge.
+- Never run anything on Quentin's computer without his consent. Lint and tests
+  may run in a separate cloud sandbox.
+- Show the commands it runs, and say so when an idea is bad.
+- List what to check by hand in each pull request. Unticked boxes stay visible.
+
+Lint and tests also run on GitHub for every pull request.
+
+**The limits**
+- These rules are instructions, not technical locks.
+- Claude also wrote the tests. A fresh context window is not a different
+  reviewer: the audits were done by the same AI, and nobody other than Quentin
+  has reviewed the code.
+- Claude's fixes have caused new bugs. One made the volume keys stop the
+  recording; testing by hand caught it.
+- The automated tests use simulated audio. Real audio was only tested by hand,
+  on one computer (Debian 13, KDE Plasma, Wayland).
+- Not everything was tested by hand, see below.
+
+The [merged pull requests](https://github.com/QC84/sample-catcher/pulls?q=is%3Apr+is%3Amerged)
+show the details. They appear under Quentin's name, but the commits credit Claude.
+
+## What was tested
+
+The first three pull requests have no checklist. Pull requests 4 to 17 list
+their manual checks: 80 of 101 were ticked. Eight of the 21 others are in
+[PR 9](https://github.com/QC84/sample-catcher/pull/9): Quentin tested an earlier
+version by hand, then the messages were reworded and the checks were not repeated.
+
+As of December 2026:
+
+| Tested by hand | Automated tests only | No recorded test |
+|---|---|---|
+| Start, save, monitor, stop | Disk full during a save | X11 |
+| Save dialog on KDE: cancel, existing name, folder you can't write to | `scatch save` killed in the middle | GNOME and other desktops |
+| Saving to another disk | Stopping scatch while it starts | Unplugging a recorded USB device |
+| Volume keys and output changes: never linked to the microphone | Saving as WAV | Quick save with the screen locked |
+| Sound system restart | | qpwgraph patchbay steps |
+| Quick save from a phone | | |
+
+Found a bug? Check here first: the last two columns are the likeliest places.
+
 ## Not in v1
 
-Tags, autostart at login.
+Autostart at login.
 
 ## Run the tests
 
